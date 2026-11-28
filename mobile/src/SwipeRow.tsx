@@ -2,6 +2,8 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
+  useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from 'react'
@@ -16,6 +18,7 @@ type SwipeRowProps = {
 
 export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const deleteRef = useRef<HTMLButtonElement>(null)
   const dragRef = useRef<{ x: number; y: number; base: number } | null>(null)
   const draggedRef = useRef(false)
@@ -24,27 +27,28 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
   // Rows open just wide enough for their own delete button.
   const reveal = () => (deleteRef.current?.offsetWidth ?? 68) + 8
 
-  function down(event: PointerEvent<HTMLDivElement>) {
-    dragRef.current = { x: event.clientX, y: event.clientY, base: offset }
+  function down(x: number, y: number) {
+    dragRef.current = { x, y, base: offset }
     draggedRef.current = false
   }
 
-  function move(event: PointerEvent<HTMLDivElement>) {
+  // Follows a drag and reports whether it is swiping this row.
+  function move(x: number, y: number) {
     const drag = dragRef.current
-    if (!drag) return
-    const dx = event.clientX - drag.x
+    if (!drag) return false
+    const dx = x - drag.x
     if (!draggedRef.current) {
-      if (Math.abs(dx) < 6) return
+      if (Math.abs(dx) < 6) return false
       // A mostly vertical drag is the page scrolling, not a swipe.
-      if (Math.abs(event.clientY - drag.y) > Math.abs(dx)) {
+      if (Math.abs(y - drag.y) > Math.abs(dx)) {
         dragRef.current = null
-        return
+        return false
       }
       draggedRef.current = true
       setDragging(true)
-      event.currentTarget.setPointerCapture(event.pointerId)
     }
     setOffset(Math.min(0, Math.max(-reveal() - 24, drag.base + dx)))
+    return true
   }
 
   function up() {
@@ -52,6 +56,28 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
       setOffset((value) => (value < -reveal() / 2 ? -reveal() : 0))
     dragRef.current = null
     setDragging(false)
+  }
+
+  // Fingers are followed with touch events: under pan-y, WebKit cancels the pointer of a swipe that
+  // drifts vertically, even when its touchmoves are cancelled. React's touch listeners are passive,
+  // so this one is added directly, to keep the page from scrolling under the swipe.
+  const follow = useEffectEvent((event: TouchEvent) => {
+    const touch = event.touches[0]
+    if (touch && move(touch.clientX, touch.clientY) && event.cancelable)
+      event.preventDefault()
+  })
+  useEffect(() => {
+    const content = contentRef.current
+    if (!content) return
+    const listener = (event: TouchEvent) => follow(event)
+    content.addEventListener('touchmove', listener, { passive: false })
+    return () => content.removeEventListener('touchmove', listener)
+  }, [])
+
+  function mouse(handler: (event: PointerEvent<HTMLDivElement>) => void) {
+    return (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'mouse') handler(event)
+    }
   }
 
   // A drag, or a tap that only closes an open row, must not select what is underneath.
@@ -92,15 +118,25 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
         {label}
       </button>
       <div
+        ref={contentRef}
         className="swipe-content"
         style={{
           transform: `translateX(${offset}px)`,
           transition: dragging ? 'none' : undefined,
         }}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
+        onPointerDown={mouse((event) => down(event.clientX, event.clientY))}
+        onPointerMove={mouse((event) => {
+          if (move(event.clientX, event.clientY))
+            event.currentTarget.setPointerCapture(event.pointerId)
+        })}
+        onPointerUp={mouse(up)}
+        onPointerCancel={mouse(up)}
+        onTouchStart={(event) => {
+          const touch = event.touches[0]
+          if (event.touches.length === 1) down(touch.clientX, touch.clientY)
+        }}
+        onTouchEnd={up}
+        onTouchCancel={up}
         onClickCapture={guard}
       >
         {children}
