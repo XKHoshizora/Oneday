@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "Oneday";
+"NSCameraUsageDescription" = "Scan QR codes of nodes and subscriptions with the camera.";

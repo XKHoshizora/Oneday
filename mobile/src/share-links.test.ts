@@ -39,6 +39,59 @@ describe('share link import', () => {
     expect(runtime.proxies).toEqual(parseNodes(yaml))
   })
 
+  it('reads the links Shadowrocket shares, with base64 addresses and its own keys', () => {
+    const address = (id: number, server: string) =>
+      btoa(
+        `none:00000000-0000-4000-8000-00000000000${id}@${server}:443`,
+      ).replace(/=+$/, '')
+    const { nodes } = parseShareLinks(
+      `vless://${address(2, '203.0.113.8')}?remarks=SR%20Reality&tls=1&peer=www.example.org&udp=1&xtls=2&pbk=test-Public_key&sid=ab12cd ` +
+        `vless://${address(3, 'cdn.example.net')}?remarks=SR%20WS&obfs=websocket&obfsParam=cdn.example.net&path=/ray&tls=1&peer=cdn.example.net ` +
+        'hy2://fixture@example.net:443?peer=example.net#SR Hy2',
+    )
+    expect(nodes).toEqual([
+      {
+        name: 'SR Reality',
+        type: 'vless',
+        server: '203.0.113.8',
+        port: 443,
+        uuid: '00000000-0000-4000-8000-000000000002',
+        udp: true,
+        network: 'tcp',
+        flow: 'xtls-rprx-vision',
+        tls: true,
+        servername: 'www.example.org',
+        'client-fingerprint': 'chrome',
+        'reality-opts': {
+          'public-key': 'test-Public_key',
+          'short-id': 'ab12cd',
+          'support-x25519mlkem768': true,
+        },
+      },
+      {
+        name: 'SR WS',
+        type: 'vless',
+        server: 'cdn.example.net',
+        port: 443,
+        uuid: '00000000-0000-4000-8000-000000000003',
+        udp: true,
+        network: 'ws',
+        tls: true,
+        servername: 'cdn.example.net',
+        'ws-opts': { path: '/ray', headers: { Host: 'cdn.example.net' } },
+      },
+      {
+        name: 'SR Hy2',
+        type: 'hysteria2',
+        server: 'example.net',
+        port: 443,
+        password: 'fixture',
+        udp: true,
+        sni: 'example.net',
+      },
+    ])
+  })
+
   it('maps Hysteria2 port hopping, obfuscation and TLS options', () => {
     expect(
       parseShareLinks(

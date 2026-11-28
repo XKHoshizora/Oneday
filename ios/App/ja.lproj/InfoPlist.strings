@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "いつか";
+"NSCameraUsageDescription" = "カメラでノードやサブスクリプションの QR コードを読み取ります。";

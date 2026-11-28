@@ -7,6 +7,8 @@ const scheme =
 const linkPattern = new RegExp(`${scheme}[\\s\\S]*?(?=${scheme}|$)`, 'gi')
 const hysteria2Pattern =
   /^(?:hysteria2|hy2):\/\/(?:([^@/?#]*)@)?(\[[^\]]+\]|[^:/?#]+)(?::([\d,-]+))?\/?(?:\?([^#]*))?(?:#(.*))?$/i
+// Shadowrocket shares vless://base64(method:uuid@server:port)?tls=1&peer=…, with its own query keys.
+const shadowrocketPattern = /^vless:\/\/([\w+/-]+=*)(?:\?([^#]*))?(#.*)?$/i
 
 export function parseShareLinks(text: string): {
   nodes: ClashNode[]
@@ -58,13 +60,20 @@ function trimLink(chunk: string): string {
 }
 
 function vless(link: string): ClashNode {
+  const shadowrocket = link.match(shadowrocketPattern)
   let url: URL
   try {
-    url = new URL(link)
+    url = new URL(
+      shadowrocket
+        ? `vless://${atob(shadowrocket[1].replace(/-/g, '+').replace(/_/g, '/')).replace(/^[^:@]*:/, '')}${shadowrocket[3] ?? ''}`
+        : link,
+    )
   } catch {
     throw new Error('无法解析 vless:// 链接。')
   }
-  const query = parseQuery(url.search.slice(1))
+  const query = shadowrocket
+    ? shadowrocketQuery(parseQuery(shadowrocket[2] ?? ''))
+    : parseQuery(url.search.slice(1))
   const server = url.hostname.replace(/^\[|\]$/g, '')
   const port = Number(url.port)
   const uuid = decode(url.username)
@@ -74,7 +83,7 @@ function vless(link: string): ClashNode {
   const security = query.security || 'none'
   const network = query.type || 'tcp'
   const node: ClashNode = {
-    name: decode(url.hash.slice(1)) || `${server}:${port}`,
+    name: decode(url.hash.slice(1)) || query.remarks || `${server}:${port}`,
     type: 'vless',
     server,
     port,
@@ -89,7 +98,9 @@ function vless(link: string): ClashNode {
   if (security === 'tls' || security === 'reality') {
     node.tls = true
     if (query.sni) node.servername = query.sni
-    if (query.fp) node['client-fingerprint'] = query.fp
+    // mihomo refuses REALITY without a uTLS fingerprint, and Shadowrocket links carry none.
+    if (query.fp || security === 'reality')
+      node['client-fingerprint'] = query.fp || 'chrome'
     if (query.alpn) node.alpn = query.alpn.split(',')
     if (query.allowInsecure === '1' || query.insecure === '1')
       node['skip-cert-verify'] = true
@@ -127,6 +138,19 @@ function vless(link: string): ClashNode {
   return node
 }
 
+function shadowrocketQuery(query: Record<string, string>) {
+  const obfs = query.obfs || 'tcp'
+  const network = obfs === 'websocket' ? 'ws' : obfs === 'none' ? 'tcp' : obfs
+  const result: Record<string, string> = { ...query, type: network }
+  if (/^(1|true)$/i.test(query.tls ?? ''))
+    result.security = query.pbk ? 'reality' : 'tls'
+  if (query.peer) result.sni = query.peer
+  if (query.xtls === '2') result.flow = 'xtls-rprx-vision'
+  if (query.obfsParam) result.host = query.obfsParam
+  if (network === 'grpc' && query.path) result.serviceName = query.path
+  return result
+}
+
 function hysteria2(link: string): ClashNode {
   const match = link.match(hysteria2Pattern)
   if (!match) throw new Error('无法解析 hysteria2:// 链接。')
@@ -148,7 +172,8 @@ function hysteria2(link: string): ClashNode {
   }
   const ports = query.mport || (/[,-]/.test(portSpec) ? portSpec : '')
   if (ports) node.ports = ports
-  if (query.sni) node.sni = query.sni
+  // Shadowrocket names the SNI "peer".
+  if (query.sni || query.peer) node.sni = query.sni || query.peer
   if (query.insecure === '1') node['skip-cert-verify'] = true
   if (query.obfs && query.obfs !== 'none') {
     node.obfs = query.obfs

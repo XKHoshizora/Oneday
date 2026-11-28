@@ -14,6 +14,8 @@
 - Fix vless:// REALITY links that showed connected but carried no traffic on servers requiring post-quantum key exchange.
 - Reject subscriptions that redirect to local or private network addresses, or whose YAML references expand into an oversized configuration.
 - Route mainland China sites and addresses directly and everything else through the selected node, with 「分流」 exceptions by domain, suffix or IP range that apply at once while connected.
+- Fix vless:// links shared from Shadowrocket failing to import, and REALITY links without a client fingerprint failing to connect.
+- Add 「扫描二维码」 to 「添加节点」, which reads node or subscription QR codes with the camera or from a photo and imports them.
 
 ## v2.5.8
 

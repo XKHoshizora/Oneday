@@ -28,6 +28,7 @@ targets:
         # in France, which App Store Connect files as not using non-exempt encryption.
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        NSCameraUsageDescription: Scan QR codes of nodes and subscriptions with the camera.
         UILaunchScreen:
           UIColorName: Background
         UISupportedInterfaceOrientations:

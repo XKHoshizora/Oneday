@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "有朝";
+"NSCameraUsageDescription" = "用相机扫描节点或订阅的二维码。";

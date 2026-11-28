@@ -43,7 +43,7 @@
 ## What it does
 
 - **Subscriptions.** Import a Clash/Mihomo subscription over HTTPS or from a local YAML file. Each one becomes its own group of nodes and refreshes on its own.
-- **Node links.** Paste `vless://` (VLESS + REALITY) and `hysteria2://` links, one or several at a time. They collect in the 「独立节点」 (independent nodes) group, and a pasted link whose name is already listed replaces that node.
+- **Node links.** Paste `vless://` (VLESS + REALITY) and `hysteria2://` links, one or several at a time, including the ones Shadowrocket shares, or scan their QR codes with the camera or from a photo. They collect in the 「独立节点」 (independent nodes) group, and a pasted link whose name is already listed replaces that node.
 - **Tidy up.** Swipe left to delete a single link node or a whole group, or clear every node from the bottom of the list. Deleting waits until you disconnect.
 - **Split routing.** Mainland China sites and IP addresses connect directly, local networks stay direct, and everything else goes through the selected node. DNS is split the same way. Add exceptions by domain, domain suffix or IPv4/IPv6 range to send something direct or through the node; the more specific exception wins, and changes apply to a running connection right away.
 - **One switch.** Choose a node and connect. A Packet Tunnel extension runs mihomo with that node. While connected, the app shows live download and upload speed and how long you've been connected.
