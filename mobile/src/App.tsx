@@ -407,15 +407,33 @@ export function App() {
             导入
           </button>
         </form>
-        <button
-          className="text-button file-button"
-          disabled={locked}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          或从文件导入 ↗
-        </button>
+        <div className="import-options">
+          <button
+            className="text-button"
+            disabled={locked}
+            onClick={() => void scan()}
+          >
+            扫描二维码
+          </button>
+          <button
+            className="text-button"
+            disabled={locked}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            或从文件导入 ↗
+          </button>
+        </div>
       </>
     )
+  }
+
+  async function scan() {
+    try {
+      const { text } = await callNative<{ text?: string }>('scanCode')
+      if (text) await importInput(text.trim())
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    }
   }
 
   return (

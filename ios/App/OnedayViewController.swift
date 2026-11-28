@@ -140,6 +140,13 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             try OnedayStore.remove("profile.json")
             try OnedayStore.remove("runtime.yaml")
             return true
+        case "scanCode":
+            // A second tap while the scanner is up would otherwise leave its call unanswered.
+            guard presentedViewController == nil else { return [String: Any]() }
+            let text = await withCheckedContinuation { continuation in
+                present(CodeScanner { continuation.resume(returning: $0) }, animated: true)
+            }
+            return text.map { ["text": $0] } ?? [:]
         case "getTraffic": return await tunnel.traffic()
         case "disconnect": tunnel.disconnect(); return true
         default: throw OnedayError.message("Unsupported app operation.")

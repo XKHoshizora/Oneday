@@ -28,7 +28,7 @@ For device signing, copy `ios/Signing.example.xcconfig` to `ios/Signing.local.xc
 
 ## Prototype behavior
 
-- Import HTTPS subscriptions, local Clash/Mihomo YAML files, and `vless://` or `hysteria2://` links. Each subscription and file is its own group; links collect in 「独立节点」, where a link whose name is already listed replaces that node.
+- Import HTTPS subscriptions, local Clash/Mihomo YAML files, and `vless://` or `hysteria2://` links, pasted or scanned from a QR code with the camera or a photo. Each subscription and file is its own group; links collect in 「独立节点」, where a link whose name is already listed replaces that node.
 - Delete a link node or a whole group with a left swipe, or clear every node; deleting waits until the tunnel is disconnected.
 - Select an inline node from any group, then connect or disconnect. While connected, the page polls the tunnel for live speed and shows the connected time.
 - REALITY, Vision, TLS, Hysteria2 obfuscation, and port-hopping options remain in the outbound configuration passed to the core.
