@@ -5,12 +5,21 @@ import NetworkExtension
 final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterfaceProtocol {
     private let coreQueue = DispatchQueue(label: "io.github.xkhoshizora.oneday.core")
     private let pathQueue = DispatchQueue(label: "io.github.xkhoshizora.oneday.path")
+    private let checkQueue = DispatchQueue(label: "io.github.xkhoshizora.oneday.check")
     private let pathLock = NSLock()
+    private let checksLock = NSLock()
     private let monitor = ApplePhysicalPathMonitor()
     private var path: PhysicalPathSnapshot?
     private var listener: (any ClashInterfaceUpdateListenerProtocol)?
     private var service: ClashBoxService?
     private var bridge: PacketFlowBridge?
+    // Guarded by pathLock; `running` lets the path handler read the tunnel state off coreQueue.
+    private var running = false
+    private var checkedInterface: UInt32 = 0
+    private var pathCheck: DispatchWorkItem?
+    // Guarded by checksLock. A new generation orphans checks still in flight after a stop.
+    private var checks: [String: [String: Any]] = [:]
+    private var checkGeneration = 0
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         coreQueue.async { [self] in
@@ -42,6 +51,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                     pathLock.lock()
                     path = snapshot
                     let target = listener
+                    if running, !snapshot.isReady {
+                        pathCheck?.cancel()
+                        pathCheck = nil
+                        checkedInterface = 0
+                    } else if running, snapshot.interfaceIndex != checkedInterface {
+                        checkedInterface = snapshot.interfaceIndex
+                        pathCheck?.cancel()
+                        let item = DispatchWorkItem { [weak self] in self?.enqueueCheck(nil) }
+                        pathCheck = item
+                        checkQueue.asyncAfter(deadline: .now() + 2, execute: item)
+                    }
                     pathLock.unlock()
                     target?.updateDefaultInterface(snapshot.interfaceName, interfaceIndex: Int32(bitPattern: snapshot.interfaceIndex), isExpensive: snapshot.expensive, isConstrained: snapshot.constrained, supportsIPv4: snapshot.supportsIPv4, supportsIPv6: snapshot.supportsIPv6)
                     if snapshot.isReady { ready.signal() }
@@ -54,6 +74,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 try core.start(yaml)
                 OnedayStore.writeError(nil)
                 completionHandler(nil)
+                pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
+                enqueueCheck(nil)
             } catch {
                 OnedayStore.writeError(error)
                 cleanup()
@@ -70,7 +92,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         coreQueue.async { [self] in
             guard messageData == Data("reload".utf8) else {
-                completionHandler?(service == nil ? nil : Data(ClashTrafficJSON().utf8))
+                if let names = testNames(in: messageData) {
+                    var reply: [String: Any] = ["ok": true]
+                    if service == nil { reply = ["ok": false, "error": "VPN 未在运行。"] } else { enqueueCheck(names) }
+                    completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
+                    return
+                }
+                guard service != nil else { completionHandler?(nil); return }
+                var reply = (try? JSONSerialization.jsonObject(with: Data(ClashTrafficJSON().utf8))) as? [String: Any] ?? [:]
+                checksLock.lock(); reply["checks"] = checks; checksLock.unlock()
+                completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                 return
             }
             var reply: [String: Any] = ["ok": true]
@@ -94,7 +125,53 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         bridge?.stop()
         bridge = nil
         monitor.cancel()
-        pathLock.lock(); listener = nil; pathLock.unlock()
+        pathLock.lock(); listener = nil; running = false; pathCheck?.cancel(); pathCheck = nil; pathLock.unlock()
+        checksLock.lock(); checkGeneration += 1; checks = [:]; checksLock.unlock()
+    }
+
+    private func testNames(in data: Data) -> [String]? {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let names = object["test"] as? [String], !names.isEmpty else { return nil }
+        return names
+    }
+
+    // cleanup() clears `running` before it bumps the generation, so a check that captured the new generation still sees running == false.
+    private func isCurrent(_ generation: Int) -> Bool {
+        checksLock.lock(); let sameGeneration = generation == checkGeneration; checksLock.unlock()
+        guard sameGeneration else { return false }
+        pathLock.lock(); defer { pathLock.unlock() }
+        return running
+    }
+
+    // nil checks the selected node after a DNS warm-up. The network work runs on checkQueue; marking named nodes `running` happens on the caller's queue.
+    private func enqueueCheck(_ names: [String]?) {
+        checksLock.lock()
+        let generation = checkGeneration
+        names?.forEach { checks[$0] = ["running": true] }
+        checksLock.unlock()
+        checkQueue.async { [weak self] in
+            guard let self, isCurrent(generation) else { return }
+            var targets = names ?? []
+            if names == nil {
+                NodeProbe.warmDNS()
+                guard isCurrent(generation), let selected = NodeProbe.selectedNode() else { return }
+                targets = [selected]
+                checksLock.lock()
+                if generation == checkGeneration { checks[selected] = ["running": true] }
+                checksLock.unlock()
+            }
+            NodeProbe.run(targets, concurrency: 1, shouldContinue: { [weak self] in
+                guard let self else { return false }
+                checksLock.lock(); defer { checksLock.unlock() }
+                return generation == checkGeneration && ClashMemoryFootprint() < 30 * 1024 * 1024
+            }, report: { [weak self] name, result in
+                guard let self else { return }
+                var stored = result
+                stored["at"] = Int(Date().timeIntervalSince1970 * 1000)
+                checksLock.lock()
+                if generation == checkGeneration { checks[name] = stored }
+                checksLock.unlock()
+            })
+        }
     }
 
     func openTun(_ options: (any ClashTunOptionsProtocol)?, ret0_: UnsafeMutablePointer<Int32>?) throws {

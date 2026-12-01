@@ -17,6 +17,7 @@
 - Fix vless:// links shared from Shadowrocket failing to import, and REALITY links without a client fingerprint failing to connect.
 - Add 「扫描二维码」 to 「添加节点」, which reads node or subscription QR codes with the camera or from a photo and imports them.
 - Fix a slow swipe on a node, group or 「分流」 exception snapping back halfway instead of showing or hiding 「删除」.
+- Show whether each node works, with its latency or the step where it fails, before and after connecting.
 
 ## v2.5.8
 

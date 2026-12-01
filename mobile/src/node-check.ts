@@ -1,0 +1,72 @@
+export type NodeResult = {
+  running?: boolean
+  delay?: number
+  failure?: string
+  skipped?: boolean
+  at?: number
+}
+export type Stage = 'resolve' | 'connect' | 'auth' | 'request' | 'unknown'
+export type Failure = {
+  stage: Stage
+  short: string
+  title: string
+  hint: string
+}
+
+export const stages: { stage: Exclude<Stage, 'unknown'>; label: string }[] = [
+  { stage: 'resolve', label: '解析' },
+  { stage: 'connect', label: '连接' },
+  { stage: 'auth', label: '认证' },
+  { stage: 'request', label: '请求' },
+]
+
+// The core words every failure as text; none of these causes proves the node is blocked.
+export function classifyFailure(message: string): Failure {
+  const connect = message.includes('connect error:')
+  if (/dns resolve failed|no such host|couldn't find ip/i.test(message))
+    return {
+      stage: 'resolve',
+      short: '解析失败',
+      title: '无法解析节点地址',
+      hint: '检查节点域名，或换个网络再试。',
+    }
+  if (/connection refused/i.test(message))
+    return {
+      stage: 'connect',
+      short: '拒绝连接',
+      title: '节点端口拒绝连接',
+      hint: '检查端口，或确认节点服务在运行。',
+    }
+  if (connect && /deadline exceeded|i\/o timeout|timed out/i.test(message))
+    return {
+      stage: 'connect',
+      short: '超时',
+      title: '连接节点超时',
+      hint: '当前网络到不了节点，换个网络可以帮助判断。',
+    }
+  if (/REALITY authentication failed/i.test(message))
+    return {
+      stage: 'auth',
+      short: '认证失败',
+      title: 'REALITY 认证失败',
+      hint: '公钥或 short ID 与节点不一致。',
+    }
+  if (connect && /tls:|x509|certificate|handshake/i.test(message))
+    return {
+      stage: 'auth',
+      short: '握手失败',
+      title: 'TLS 握手失败',
+      hint: '检查 SNI（服务器名称）。',
+    }
+  if (
+    !connect &&
+    /EOF|reset by peer|deadline exceeded|timed out|broken pipe/i.test(message)
+  )
+    return {
+      stage: 'request',
+      short: '无响应',
+      title: '节点已连上，但请求没有返回',
+      hint: '检查用户 ID（UUID），或节点能否访问外网。',
+    }
+  return { stage: 'unknown', short: '失败', title: '原因未定', hint: message }
+}

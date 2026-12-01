@@ -7,6 +7,7 @@ import {
 } from 'react'
 
 import { callNative, type AppState } from './bridge'
+import { classifyFailure, type NodeResult, stages } from './node-check'
 import { Power } from './Power'
 import {
   type ClashNode,
@@ -16,6 +17,7 @@ import {
   normalizeProfile,
   parseNodes,
   type Profile,
+  probeConfig,
   runtimeConfig,
   type Source,
   standaloneName,
@@ -60,6 +62,19 @@ const pages = ['连接与节点', '分流']
 const motion = (): ScrollBehavior =>
   matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 
+function nodeLabel(result: NodeResult | undefined) {
+  if (!result) return null
+  if (result.running) return <span className="node-check">…</span>
+  if (result.skipped) return <span className="node-check">未测</span>
+  if (result.delay !== undefined)
+    return <span className="node-check ok">{result.delay} ms</span>
+  return (
+    <span className="node-check bad">
+      {classifyFailure(result.failure ?? '').short}
+    </span>
+  )
+}
+
 function groupTitle(source: Source) {
   return source.kind === 'subscription' ? `订阅 · ${source.name}` : source.name
 }
@@ -81,6 +96,7 @@ export function App() {
   const [adding, setAdding] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [traffic, setTraffic] = useState({ up: 0, down: 0 })
+  const [checks, setChecks] = useState<Record<string, NodeResult>>({})
   const [now, setNow] = useState(() => Date.now())
   const [page, setPage] = useState(0)
   const pageRef = useRef(0)
@@ -94,16 +110,32 @@ export function App() {
   const statusLabel = busy ? '请稍候' : statusText[state.status] || '未连接'
   const sources = profile?.sources ?? []
   const nodes = groups.flatMap((group) => group.nodes)
+  const checking = Object.values(checks).some((result) => result.running)
+  const [wasConnected, setWasConnected] = useState(false)
+  // A batch the extension was running ends with the tunnel, and its results never arrive.
+  if (connected !== wasConnected) {
+    setWasConnected(connected)
+    if (!connected && checking)
+      setChecks((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([, result]) => !result.running),
+        ),
+      )
+  }
 
   useEffect(() => {
     if (!connected) return
     let active = true
     const poll = async () => {
-      const next = await callNative<{ up?: number; down?: number }>(
-        'getTraffic',
-      ).catch(() => ({}) as { up?: number; down?: number })
+      const next = await callNative<{
+        up?: number
+        down?: number
+        checks?: Record<string, NodeResult>
+      }>('getTraffic').catch(() => ({}) as Record<string, never>)
       if (!active) return
       setTraffic({ up: next.up ?? 0, down: next.down ?? 0 })
+      const reported = next.checks
+      if (reported) setChecks((current) => ({ ...current, ...reported }))
       setNow(Date.now())
     }
     void poll()
@@ -260,6 +292,75 @@ export function App() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function testNodes(names: string[]) {
+    if (transition) return
+    setError('')
+    setChecks((current) => ({
+      ...current,
+      ...Object.fromEntries(names.map((name) => [name, { running: true }])),
+    }))
+    try {
+      const { results } = await callNative<{
+        results?: Record<string, NodeResult>
+      }>('testNodes', { configuration: probeConfig(nodes), names })
+      if (results)
+        setChecks((current) => ({
+          ...current,
+          ...Object.fromEntries(
+            Object.entries(results).filter(([name]) => current[name]?.running),
+          ),
+        }))
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+      setChecks((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([name, result]) => !(result.running && names.includes(name)),
+          ),
+        ),
+      )
+    }
+  }
+
+  function checkLine() {
+    const result = checks[selected]
+    if (!result || result.skipped) return null
+    const failure =
+      result.failure === undefined ? undefined : classifyFailure(result.failure)
+    const failed = stages.findIndex((item) => item.stage === failure?.stage)
+    return (
+      <div className="check">
+        {result.running ? (
+          <p>正在检测节点…</p>
+        ) : failure ? (
+          <>
+            <p className="bad">节点无响应 · {failure.title}</p>
+            {failed >= 0 && (
+              <p className="stages">
+                {stages.map((item, index) => (
+                  <span key={item.stage}>
+                    {item.label}{' '}
+                    {index < failed ? '✓' : index === failed ? '✗' : '–'}
+                  </span>
+                ))}
+              </p>
+            )}
+            <p className="hint">{failure.hint}</p>
+          </>
+        ) : (
+          <p className="ok">节点可用 · {result.delay} ms</p>
+        )}
+        <button
+          className="text-button"
+          disabled={busy || transition || result.running}
+          onClick={() => void testNodes([selected])}
+        >
+          重新检测
+        </button>
+      </div>
+    )
   }
 
   async function action(task: () => Promise<void>) {
@@ -500,6 +601,7 @@ export function App() {
                   </p>
                 </>
               )}
+              {checkLine()}
             </section>
 
             {banner(0)}
@@ -523,6 +625,15 @@ export function App() {
                 <div className="section-title">
                   <h2>选择节点</h2>
                   <span className="section-actions">
+                    <button
+                      className="text-button"
+                      disabled={busy || transition || checking}
+                      onClick={() =>
+                        void testNodes(nodes.map((node) => node.name))
+                      }
+                    >
+                      测速
+                    </button>
                     <span className="muted">{nodes.length}</span>
                     <button
                       className="add-button"
@@ -577,7 +688,11 @@ export function App() {
                           className={`node ${selected === node.name ? 'selected' : ''}`}
                           style={{ '--i': Math.min(index, 8) } as CSSProperties}
                           disabled={locked}
-                          onClick={() => setSelected(node.name)}
+                          onClick={() => {
+                            setSelected(node.name)
+                            if (!checks[node.name]?.running)
+                              void testNodes([node.name])
+                          }}
                         >
                           <span className="node-symbol">
                             {node.type === 'hysteria2' ? '≈' : '↗'}
@@ -586,6 +701,7 @@ export function App() {
                             <strong>{node.name}</strong>
                             <small>{protocolLabel(node)}</small>
                           </span>
+                          {nodeLabel(checks[node.name])}
                           <span className="radio" />
                         </button>
                       )
