@@ -21,10 +21,10 @@ jobs:
   testflight:
     # Forks have no signing secrets.
     if: github.repository == 'XKHoshizora/Oneday'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       TEAM_ID: LUW9SF3X94
     steps:
       # Actions are pinned to commits because this job holds the App Store Connect key.
