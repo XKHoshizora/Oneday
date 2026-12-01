@@ -36,18 +36,35 @@ final class TunnelController {
 
     var connectedAt: Date? { manager?.connection.status == .connected ? manager?.connection.connectedDate : nil }
 
-    func traffic() async -> [String: Int] {
+    func traffic() async -> [String: Any] {
         guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else { return [:] }
         return await withCheckedContinuation { continuation in
             do {
                 try session.sendProviderMessage(Data("traffic".utf8)) { data in
                     let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                    continuation.resume(returning: ["up": json["up"] as? Int ?? 0, "down": json["down"] as? Int ?? 0])
+                    continuation.resume(returning: ["up": json["up"] as? Int ?? 0, "down": json["down"] as? Int ?? 0, "checks": json["checks"] as? [String: Any] ?? [:]])
                 }
             } catch {
                 continuation.resume(returning: [:])
             }
         }
+    }
+
+    /// Hands a batch to the running tunnel. Results arrive in later `traffic()` replies.
+    func test(_ names: [String]) async throws {
+        guard let session = manager?.connection as? NETunnelProviderSession, [.connected, .reasserting].contains(session.status) else {
+            throw OnedayError.message("VPN 未在运行。")
+        }
+        let message = try JSONSerialization.data(withJSONObject: ["test": names])
+        let reply: Data? = try await withCheckedThrowingContinuation { continuation in
+            do {
+                try session.sendProviderMessage(message) { continuation.resume(returning: $0) }
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+        let result = reply.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        guard result?["ok"] as? Bool == true else { throw OnedayError.message(result?["error"] as? String ?? "VPN 没有响应") }
     }
 
     func connect(configuration: String) async throws {

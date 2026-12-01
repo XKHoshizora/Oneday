@@ -70,6 +70,7 @@ targets:
     dependencies:
       - target: PacketTunnel
         embed: true
+      - target: Clash
       - sdk: NetworkExtension.framework
       - sdk: WebKit.framework
   PacketTunnel:
@@ -96,10 +97,31 @@ targets:
         CODE_SIGN_ENTITLEMENTS: PacketTunnel/PacketTunnel.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
     dependencies:
-      - framework: Frameworks/Clash.xcframework
+      - target: Clash
         embed: false
       - sdk: libresolv.tbd
       - sdk: NetworkExtension.framework
+  Clash:
+    type: framework
+    platform: iOS
+    sources:
+      - path: Core
+      - path: Frameworks/Clash.xcframework/ios-arm64/Clash.framework/Versions/A/Headers
+        buildPhase: headers
+        headerVisibility: public
+    settings:
+      base:
+        PRODUCT_NAME: Clash
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.xkhoshizora.oneday.Clash
+        GENERATE_INFOPLIST_FILE: YES
+        DEFINES_MODULE: YES
+        MODULEMAP_FILE: Frameworks/Clash.xcframework/ios-arm64/Clash.framework/Versions/A/Modules/module.modulemap
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) -force_load $(PROJECT_DIR)/Frameworks/Clash.xcframework/ios-arm64/Clash.framework/Versions/A/Clash
+        "OTHER_LDFLAGS[sdk=iphonesimulator*]": $(inherited) -force_load $(PROJECT_DIR)/Frameworks/Clash.xcframework/ios-arm64_x86_64-simulator/Clash.framework/Versions/A/Clash
+    dependencies:
+      - sdk: libresolv.tbd
   OnedayIntegrationTests:
     type: bundle.unit-test
     platform: iOS

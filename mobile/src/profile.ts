@@ -150,6 +150,8 @@ const domesticDNS = [
   'https://223.5.5.5/dns-query',
   'https://1.12.12.12/dns-query',
 ]
+const bootstrapDNS = ['223.5.5.5', '119.29.29.29']
+const nodeServerDNS = [...domesticDNS, 'https://1.1.1.1/dns-query']
 // Private, shared, link-local, loopback and multicast ranges, and names that resolve into them,
 // are reached directly unless an exception says otherwise.
 const localRanges = [
@@ -217,7 +219,7 @@ export function runtimeConfig(
         ipv6: true,
         'enhanced-mode': 'fake-ip',
         'fake-ip-range': '198.18.0.1/16',
-        'default-nameserver': ['223.5.5.5', '119.29.29.29'],
+        'default-nameserver': bootstrapDNS,
         // Lookups outside the China list go through the selected node, so they are neither
         // tampered with on the way nor answered with addresses meant for mainland users.
         nameserver: [
@@ -228,10 +230,7 @@ export function runtimeConfig(
           ? { 'nameserver-policy': { 'rule-set:cn-domain': domesticDNS } }
           : {}),
         // Node servers and direct connections resolve without the tunnel, so neither can loop.
-        'proxy-server-nameserver': [
-          ...domesticDNS,
-          'https://1.1.1.1/dns-query',
-        ],
+        'proxy-server-nameserver': nodeServerDNS,
         'direct-nameserver': domesticDNS,
       },
       proxies: nodes,
@@ -248,6 +247,31 @@ export function runtimeConfig(
           : []),
         `MATCH,${proxyGroup}`,
       ],
+    },
+    { noRefs: true, lineWidth: -1 },
+  )
+}
+
+// Checks run outside the tunnel, so node servers resolve the way they do for the tunnel itself.
+export function probeConfig(nodes: ClashNode[]): string {
+  return dump(
+    {
+      mode: 'rule',
+      'log-level': 'warning',
+      ipv6: true,
+      'allow-lan': false,
+      'find-process-mode': 'off',
+      // Without it the URL test times the dial and handshakes, not one round trip as when connected.
+      'unified-delay': true,
+      dns: {
+        enable: true,
+        ipv6: true,
+        'default-nameserver': bootstrapDNS,
+        nameserver: nodeServerDNS,
+        'proxy-server-nameserver': nodeServerDNS,
+      },
+      proxies: nodes,
+      rules: ['MATCH,DIRECT'],
     },
     { noRefs: true, lineWidth: -1 },
   )

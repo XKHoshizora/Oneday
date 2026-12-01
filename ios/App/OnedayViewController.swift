@@ -6,6 +6,7 @@ import WebKit
 final class OnedayViewController: UIViewController, WKNavigationDelegate {
     private let tunnel = TunnelController()
     private let subscriptions = SubscriptionClient()
+    private let nodeTester = NodeTester()
     private var webView: WKWebView!
     private let assets = AssetHandler()
     private var statusObserver: NSObjectProtocol?
@@ -71,6 +72,8 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
     private func statusChanged(_ status: NEVPNStatus) {
         if status == .connected, lastStatus == .connecting { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         lastStatus = status
+        // Once the tunnel's routes apply, an app-side test would reach the node through the selected one.
+        if status != .disconnected, status != .invalid { nodeTester.cancel() }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -147,6 +150,24 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
                 present(CodeScanner { continuation.resume(returning: $0) }, animated: true)
             }
             return text.map { ["text": $0] } ?? [:]
+        case "testNodes":
+            guard let names = args["names"] as? [String], !names.isEmpty, names.count <= 500 else { throw OnedayError.message("Invalid node list.") }
+            let configuration = try Self.configuration(args)
+            switch tunnel.status {
+            case "connected", "reasserting":
+                try await tunnel.test(names)
+                return ["sent": true]
+            case "connecting", "disconnecting":
+                throw OnedayError.message("VPN 正在连接或断开，请稍后再试。")
+            default:
+                var task = UIBackgroundTaskIdentifier.invalid
+                task = UIApplication.shared.beginBackgroundTask {
+                    UIApplication.shared.endBackgroundTask(task)
+                    task = .invalid
+                }
+                defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
+                return ["results": try await nodeTester.test(configuration: configuration, names: names)]
+            }
         case "getTraffic": return await tunnel.traffic()
         case "disconnect": tunnel.disconnect(); return true
         default: throw OnedayError.message("Unsupported app operation.")
