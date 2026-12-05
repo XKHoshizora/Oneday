@@ -1,10 +1,6 @@
 # CONTRIBUTING
 
-Thank you for your interest in contributing to **Clash Verge Rev**! This guide provides instructions to help you set up your development environment and start contributing effectively.
-
-## Internationalization (i18n)
-
-We welcome translations and improvements to existing locales. For details on contributing translations, please see [CONTRIBUTING_i18n.md](docs/CONTRIBUTING_i18n.md).
+Thank you for your interest in contributing to **Oneday**! The iOS app is built as described in the [build guide](docs/ONEDAY-IOS.md). The development setup further down covers the Clash Verge Rev desktop base kept in this repository.
 
 ## Contribution Expectations
 
