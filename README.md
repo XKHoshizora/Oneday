@@ -31,11 +31,11 @@
 > Oneday is a personal prototype. Builds go to TestFlight internal testing only; it is not on the App Store.
 
 <p align="center">
-  <img src="./docs/readme/screenshots/home.png" width="30%" alt="Home screen in light mode: the vertical verse, the connect button, and nodes grouped under a subscription.">
+  <img src="./docs/readme/screenshots/home.png" width="30%" alt="Home screen in light mode after 测速: the vertical verse, the connect button, 节点可用 · 48 ms for the selected node, and each node's latency or 超时 in the list.">
   &nbsp;
-  <img src="./docs/readme/screenshots/connected.png" width="30%" alt="Connected in dark mode: the lit button, live download and upload speed, and the connected time.">
+  <img src="./docs/readme/screenshots/connected.png" width="30%" alt="Connected in dark mode: the lit button, live download and upload speed, 智能分流 with the node and connected time, and the selected node's latency.">
   &nbsp;
-  <img src="./docs/readme/screenshots/nodes.png" width="30%" alt="Node list with a subscription group and 独立节点, one link node swiped left to show its delete button.">
+  <img src="./docs/readme/screenshots/nodes.png" width="30%" alt="A node that fails its check: 节点无响应 · REALITY 认证失败 with the steps 解析 ✓ 连接 ✓ 认证 ✗ 请求 – and a hint, above the node list showing each node's result.">
 </p>
 
 <p align="center"><sub>Screenshots use sample nodes.</sub></p>
@@ -44,7 +44,7 @@
 
 - **Subscriptions.** Import a Clash/Mihomo subscription over HTTPS or from a local YAML file. Each one becomes its own group of nodes and refreshes on its own.
 - **Node links.** Paste `vless://` (VLESS + REALITY) and `hysteria2://` links, one or several at a time, including the ones Shadowrocket shares, or scan their QR codes with the camera or from a photo. They collect in the 「独立节点」 (independent nodes) group, and a pasted link whose name is already listed replaces that node.
-- **Node checks.** 「测速」 tests every node, and tapping a node while disconnected tests that one. Each row shows its latency or a short reason, and the home screen shows the selected node's result. After connecting, the selected node is checked automatically. A failure names the stage it reached (resolve, connect, authenticate, request) with a hint.
+- **Node checks.** 「测速」 tests every node, connected or not, and tapping a node while disconnected tests that one. Each row shows its latency or a short reason, and the home screen shows the selected node's result. Once connected, the VPN checks the selected node itself, and again when the network changes. A failure names the stage it reached (resolve, connect, authenticate, request) with a hint.
 - **Tidy up.** Swipe left to delete a single link node or a whole group, or clear every node from the bottom of the list. Deleting waits until you disconnect.
 - **Split routing.** Mainland China sites and IP addresses connect directly, local networks stay direct, and everything else goes through the selected node. DNS is split the same way. Add exceptions by domain, domain suffix or IPv4/IPv6 range to send something direct or through the node; the more specific exception wins, and changes apply to a running connection right away.
 - **One switch.** Choose a node and connect. A Packet Tunnel extension runs mihomo with that node. While connected, the app shows live download and upload speed and how long you've been connected.
@@ -64,8 +64,8 @@ Oneday is free and open source. Sponsorships pay the yearly Apple Developer Prog
 | Part | Path | Role |
 | --- | --- | --- |
 | Interface | [`mobile/`](mobile) | React UI in a WKWebView: import, parse, group and choose nodes |
-| Host app | [`ios/App`](ios/App) | Swift host: fetches subscriptions, saves the profile, starts the tunnel |
-| Tunnel | [`ios/PacketTunnel`](ios/PacketTunnel) | Network Extension that runs the mihomo core and reports traffic |
+| Host app | [`ios/App`](ios/App) | Swift host: fetches subscriptions, saves the profile, tests nodes before connecting, starts the tunnel |
+| Tunnel | [`ios/PacketTunnel`](ios/PacketTunnel) | Network Extension that runs the mihomo core, checks nodes while connected and reports traffic |
 | Desktop base | [`src/`](src), [`src-tauri/`](src-tauri) | Clash Verge Rev v2.5.8, kept with its history |
 
 ## Build
@@ -84,7 +84,7 @@ The simulator covers the interface and subscription handling; VPN traffic needs 
 
 - Routing is fixed to China direct, everything else through the selected node, plus your exceptions. Rules, policy groups and scripts from subscriptions are not imported.
 - The China domain and IP lists ship with the app ([sources and update steps](docs/ONEDAY-IOS.md#routing-data)) and are refreshed with app updates, not downloaded by the app.
-- Subscriptions that only reference proxy providers, without an inline `proxies` list, are not supported yet.
+- Subscriptions that only reference proxy providers, without an inline `proxies` list, are not supported yet, and neither are subscriptions served as a base64 list of node links.
 - Node links are limited to `vless://` and `hysteria2://` (`hy2://`) for now; other link types in a paste are skipped with a notice.
 
 ## Built on Clash Verge Rev
