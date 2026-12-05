@@ -19,6 +19,7 @@
 - Fix a slow swipe on a node, group or 「分流」 exception snapping back halfway instead of showing or hiding 「删除」.
 - Show whether each node works, with its latency or the step where it fails, before and after connecting.
 - Fix a connection that showed connected but carried no traffic after reconnecting or after the network changed, and update the core to mihomo 1.19.34.
+- Update the mainland China domain and address lists to 2026-12-05; the address list now holds only ranges that are routed.
 
 ## v2.5.8
 
