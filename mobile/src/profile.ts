@@ -208,7 +208,6 @@ export function runtimeConfig(
       'x-clash-udp-unsupported': 'REJECT',
       tun: {
         enable: true,
-        stack: 'gvisor',
         'auto-route': true,
         'auto-detect-interface': true,
         'dns-hijack': ['any:53'],

@@ -69,6 +69,7 @@ private final class Platform: NSObject, ClashPlatformInterfaceProtocol {
     func underNetworkExtension() -> Bool { false }
     func usePlatformAutoDetectControl() -> Bool { false }
     func autoDetectControl(_ fd: Int32) throws {}
+    func tunFailed(_ reason: String?) {}
     func writeLog(_ message: String?) {}
 }
 
