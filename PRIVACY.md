@@ -47,8 +47,9 @@ these files to it:
 These four files are protected by iOS data protection until the device is first
 unlocked after a restart, and are excluded from iCloud and computer backups.
 
-The core keeps its own files in the same container: a cache and state files
-it keeps between runs, a log of its startup steps (times and memory use, not
+The core keeps its own files in the same container: a cache that records the
+name of the selected node, state files it keeps between runs, a log of its
+startup steps (times and memory use, not
 traffic), and a crash or memory report if it crashes or runs short of memory.
 The app also copies the China routing lists there. Unlike the four files
 above, these are not excluded from backups.
