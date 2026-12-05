@@ -1,208 +1,200 @@
 # Privacy Policy
 
-**Applies to:** the Clash Verge Rev desktop application for Windows, macOS and
-Linux, distributed from
-<https://github.com/clash-verge-rev/clash-verge-rev/releases>.
+**Applies to:** the Oneday app for iPhone and iPad and its VPN extension,
+including TestFlight builds, built from <https://github.com/XKHoshizora/Oneday>.
 
-**Last updated:** 2026-09-09
+**Last updated:** 2026-12-06
 
-Clash Verge Rev is a free and open-source graphical client for the
-[mihomo](https://github.com/MetaCubeX/mihomo) proxy core, maintained by
-volunteers. The project has no company behind it, no user accounts, and no
-server of its own that the application talks to.
+Oneday is a free, open-source proxy client. It runs the
+[mihomo](https://github.com/MetaCubeX/mihomo) proxy core inside an iOS VPN
+extension. It has no user accounts and no server of its own.
 
 ## 1. Summary
 
-- The project **collects nothing**. There is no telemetry, no analytics, no
-  crash or usage reporting, no advertising or tracking SDK, and no registration.
-  No data of any kind is sent to the maintainers or to infrastructure operated
-  by this project.
-- Your configuration, credentials and logs are stored **only on your own
-  device**, in plain files you can read, back up or delete at any time
-  (Section 3).
-- The application connects only to endpoints that you configure (proxy servers,
-  subscription URLs, backup server) or to the third-party services listed in
-  Section 4. None of them are operated by this project.
-- Two connections are enabled by default and are not part of your own proxy
-  configuration: the **application update check** (Section 4.3) and the **IP
-  information card** on the Home page (Section 4.5). Both are described below,
-  and Section 6 explains how to turn them off.
+- Oneday **collects nothing**. It contains no analytics, crash reporting,
+  advertising or tracking code, and nothing is sent to the developer.
+- Your nodes, subscription URLs and routing rules are stored **only on your
+  device** (Section 3).
+- Oneday connects only to the subscription servers and nodes you add, to the
+  DNS resolvers listed in Section 4.4, and to a Google test address when it
+  checks nodes (Section 4.3). It has no update check and does
+  no IP or location lookup.
+- Subscriptions are downloaded only when you import or refresh one. The
+  selected node is checked automatically each time the VPN connects.
 
 ## 2. Who is responsible
 
-The Clash Verge Rev maintainers, reachable through the project's issue tracker
-at <https://github.com/clash-verge-rev/clash-verge-rev/issues>. Because the
-application performs no data collection, there is no data controller
-relationship, no processing agreement, and no data to request or erase from us.
+The Oneday developer, reachable through the issue tracker at
+<https://github.com/XKHoshizora/Oneday/issues>. Because Oneday collects no data,
+the developer holds no data about you to request, correct or erase.
 
 ## 3. Data stored on your device
 
-All application data lives in a single directory:
+The app and its VPN extension share one App Group container. Oneday writes
+these files to it:
 
-| Platform | Location |
-| --- | --- |
-| Windows | `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev` |
-| macOS | `~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev` |
-| Linux | `$XDG_DATA_HOME/io.github.clash-verge-rev.clash-verge-rev` (usually `~/.local/share/…`) |
+- `profile.json`: the full text downloaded from each subscription and of each
+  file you import (with the file's name), the subscription URLs, the nodes you
+  added by link, and the selected node. This text contains your nodes'
+  **server addresses, ports and credentials such as passwords or UUIDs**, and
+  anything else the provider put in it. Subscription URLs often contain a
+  personal token.
+- `routing.json`: your routing exceptions (domains and IP ranges).
+- `runtime.yaml`: the VPN configuration built from the two files above.
+- `last-error.txt`: the last VPN error, shown in the app. It may name a node or
+  server.
 
-It contains:
+These four files are protected by iOS data protection until the device is first
+unlocked after a restart, and are excluded from iCloud and computer backups.
 
-- `verge.yaml` — application settings. If you configure WebDAV backup, the
-  server URL, user name and password are stored here **in plain text**.
-- `config.yaml`, `profiles.yaml` and `profiles/` — your proxy configuration and
-  downloaded subscriptions. These normally contain **subscription URLs (which
-  often embed a personal token), proxy server addresses, ports, passwords and
-  UUIDs**.
-- `logs/` and `service-logs/` — application and privileged-service logs. Core
-  logs can contain requested domain names, IP addresses and connection metadata,
-  depending on the log level you select.
-- Core runtime files (for example mihomo's `cache.db` and GeoIP/GeoSite
-  databases) used by the proxy core.
+The core keeps its own files in the same container: a cache and state files
+it keeps between runs, a log of its startup steps (times and memory use, not
+traffic), and a crash or memory report if it crashes or runs short of memory.
+The app also copies the China routing lists there. Unlike the four files
+above, these are not excluded from backups.
 
-None of this leaves your device unless you enable WebDAV backup (Section 4.9),
-export a backup yourself, or attach these files to a bug report.
+The app's own container holds a second copy of the core's working files, in
+`Library/Caches/OnedayCore`, used to check nodes while the VPN is off. It also
+holds one flag in the interface's web storage that records that the opening
+animation has played.
 
-Application logs are deleted automatically after a retention period you choose
-in *Settings → Miscellaneous → Auto Log Clean* (default: 7 days; `Never Clean` keeps
-them indefinitely). Uninstalling the application and removing the directory
-above deletes everything else.
+iOS keeps a VPN entry for Oneday in Settings. It contains no node details.
 
-**When reporting a bug**, review logs and configuration before attaching them:
-they may reveal your proxy servers, subscription tokens and browsing
-destinations.
+Oneday keeps **no traffic or connection log**. The core holds its last 100 log
+lines in memory only. The VPN extension does not save them, and the app never
+reads them.
 
-## 4. Network connections the application makes
+Removing a subscription or node in the app deletes it from `profile.json`, and
+from `runtime.yaml` the next time you open the app or connect. Removing the
+last one deletes both files at once. `last-error.txt` is cleared the next time
+you connect. Deleting the app deletes everything above.
 
-### 4.1 Proxy traffic
+## 4. Network connections
 
-Traffic you route through the application is handled by the bundled mihomo core
-and goes to the proxy servers **you** configured. It is not inspected, recorded
-or forwarded anywhere by this project. Your proxy provider can see this traffic
-to the extent any proxy operator can; their privacy policy applies.
+### 4.1 VPN traffic
 
-### 4.2 Subscription (profile) updates
+While the VPN is on, the extension passes your device's traffic to the mihomo
+core. Traffic to local networks, to destinations on the bundled China lists,
+and to exceptions you set to direct leaves your device directly. Everything
+else goes through the node you selected. Oneday routes traffic by destination
+only. It does not record it or send it anywhere else, and it shows only the
+current upload and download speed. The core does not look up which app opened
+a connection, and it does not accept connections from other devices on your
+network.
 
-When you add a remote profile, the application downloads it from the URL you
-supplied, sending a `User-Agent` of `clash-verge/v<version>` unless you set a
-different one for that profile. If you enable automatic updates for a profile,
-this request repeats on the interval you choose. The subscription provider sees
-your IP address and this request; it is the same request your browser would
-make. Requests can be sent directly, through the system proxy, or through the
-application's own proxy port, as configured per profile.
+Your node operator can see this traffic to the extent any proxy operator can.
+Their privacy policy applies.
 
-### 4.3 Application update check — *enabled by default*
+### 4.2 Subscriptions: when you import or refresh one
 
-On startup the application asks whether a newer release exists, in order, from:
+Oneday accepts only HTTPS subscription URLs. The request goes from your device
+to that server, with a `User-Agent` naming the core and Oneday (currently
+`ClashMeta/1.19.34 Oneday/0.1`), an `Accept` header and the standard headers
+iOS adds. Each request uses a fresh session, so no cookies or cache carry
+over. Redirects to non-HTTPS addresses are refused. So
+are redirects to local or private addresses, except to the host you entered.
+There is no automatic refresh.
 
-- `https://update.hwdns.net/…` and `https://gh-proxy.org/…` (third-party GitHub
-  mirrors, used for reachability in restricted networks)
-- `https://github.com/clash-verge-rev/clash-verge-rev/releases/…`
+You can import or refresh only while the VPN is off, so the request and the
+lookup of the server's name use your device's own network and DNS settings,
+not the resolvers in Section 4.4. The subscription server sees your IP address
+and the full URL, including any token in it.
 
-The request carries only what any HTTP request carries: your IP address, the
-`User-Agent` and the requested file. No identifier is generated or sent, and no
-result is reported back to the project. Downloaded updates are verified against
-a Minisign public key compiled into the application.
+Node links and files are read on your device, and importing them makes no
+network request. A scanned QR code is imported like typed text: a node link is
+read on your device, and a subscription URL is downloaded as described
+above.
 
-Disable it in *Settings → Miscellaneous → Auto Check Update*.
+### 4.3 Node checks
 
-### 4.4 Proxy core update — *user-initiated*
+A node check requests `https://www.gstatic.com/generate_204`, a Google test
+address, through the node and times the reply.
 
-Updating the mihomo core downloads it from GitHub Releases
-(`https://github.com/MetaCubeX/mihomo/releases/…`) only when you start the
-update.
+- **Automatic:** when the VPN connects, and when your network changes while it
+  is on, Oneday checks the selected node.
+- **When you select or check nodes:** selecting a node while the VPN is off
+  checks it, and you can check one node or all of them. While the VPN is off,
+  the app starts its own copy of the core for this. It looks up each node's
+  server name through the resolvers in Section 4.4 and connects to the server
+  directly.
 
-### 4.5 IP information card — *enabled by default*
+Google sees the request coming from the node's address. Each node's server sees
+your IP address.
 
-The Home page shows your apparent public IP address and its geolocation. To do
-this it queries one randomly chosen service from:
-`api.ip.sb`, `ipapi.co`, `api.ipapi.is`, `ipwho.is`, `ip.api.skk.moe`,
-`get.geojs.io`. The query is refreshed about every 5 minutes while the card is
-visible and the window is shown; it is not sent while the window is hidden or
-the Home page is not in view.
+### 4.4 DNS
 
-By design these services see and return the IP address the request came from —
-that is the feature. If a proxy is active, they see the proxy's address.
-Each service is operated by an independent third party under its own privacy
-policy; the project has no agreement with any of them. Keep the Home page
-closed (or the application minimised) if you do not want these requests.
+The configurations Oneday generates use these DNS-over-HTTPS resolvers. They
+are fixed in this version. The first and last rows apply while the VPN is on.
+Node server names are looked up this way whenever a node is used or checked,
+with the VPN on or off.
 
-### 4.6 Latency tests — *user-initiated*
+| Lookups | Resolvers | Sent |
+| --- | --- | --- |
+| Names on the China list, and names of direct connections | AliDNS `223.5.5.5`, DNSPod `1.12.12.12` | directly |
+| Node server names | AliDNS `223.5.5.5`, DNSPod `1.12.12.12`, Cloudflare `1.1.1.1` | directly |
+| All other names | Cloudflare `1.1.1.1`, Google `8.8.8.8` | through the selected node |
 
-Testing a proxy or group sends an HTTP request through that proxy to
-`http://cp.cloudflare.com/generate_204`, or to the test URL you configure.
+`223.5.5.5` and `119.29.29.29` (DNSPod) are also set as plain-DNS bootstrap
+resolvers. Resolvers see the names being looked up. Those reached directly also
+see your IP address; those reached through the node see the node's address.
 
-### 4.7 Streaming availability test — *user-initiated*
+### 4.5 Nothing else
 
-The unlock test sends requests through your local proxy port to the streaming
-and AI services being tested (Netflix, Disney+, YouTube, Spotify, OpenAI and
-similar). It runs only when you start it, and only through the proxy you have
-selected.
+Oneday makes no other connections. The interface is loaded from inside the app
+and cannot open web pages. The China routing lists, built from
+[dnsmasq-china-list](https://github.com/felixonmars/dnsmasq-china-list) and
+[china-operator-ip](https://github.com/gaoyifan/china-operator-ip), ship inside
+the app and change only with app updates. The configuration uses no GeoIP or
+GeoSite data, so the core downloads none.
 
-### 4.8 DNS
+## 5. Camera, photos and files
 
-The generated core configuration uses public DoH resolvers by default
-(`doh.pub`, `dns.alidns.com`), and your proxy configuration may define others.
-Resolvers see the domain names being resolved. You can change or replace them in
-the DNS settings and in your own configuration.
+- **Camera:** iOS asks for access the first time you scan a QR code. The code
+  is read on your device and no images are kept. If you decline, you can still
+  scan from a photo.
+- **Photos:** scanning from a photo opens the iOS photo picker, which gives
+  Oneday only the image you pick and no access to the rest of your library. The
+  code is read on your device and the image is not kept.
+- **Files:** importing from a file opens the iOS file picker. The file is read
+  on your device.
 
-### 4.9 WebDAV backup — *disabled until you configure it*
+## 6. Third parties
 
-If you set up backup, the application uploads a ZIP archive to the WebDAV server
-you specify. The archive contains your profiles, `profiles.yaml`, `config.yaml`,
-the DNS configuration and `verge.yaml`; **WebDAV credentials are stripped from
-`verge.yaml` before upload, but proxy servers, passwords and subscription URLs
-inside your profiles are not**. Treat a backup as sensitive and use a server you
-trust. Backups are only transferred to that server.
+- **Apple** provides iOS, TestFlight and the App Store. If you install Oneday
+  through TestFlight, Apple collects data under its own terms, such as crash
+  reports and the feedback and screenshots you choose to send, and makes some
+  of it available to the developer. See the
+  [Apple Privacy Policy](https://www.apple.com/legal/privacy/).
+- **mihomo**, packaged for Apple platforms by ProjectClash, runs on your device
+  and does the proxying and DNS resolution.
+- **Your node and subscription providers** are independent of Oneday and
+  govern their own data handling.
+- **The DNS resolvers** in Section 4.4 are run by Alibaba Cloud (AliDNS),
+  Tencent (DNSPod), Cloudflare and Google. Google also runs the node check
+  address.
+- **GitHub** hosts the source code and the issue tracker. Anything you post in
+  an issue is public.
 
-### 4.10 Local listeners
+## 7. Your controls
 
-The proxy ports and the internal control port bind to `127.0.0.1` only. They are
-not exposed to your network unless you deliberately configure the core to allow
-LAN access.
+- Turn off the VPN to stop Oneday handling your traffic and DNS, and to stop
+  automatic node checks.
+- Remove subscriptions and nodes in the app to delete them from Oneday's files
+  (Section 3).
+- Change camera access in iOS Settings under Oneday.
+- Delete the app to remove all of its data.
 
-## 5. Third-party components and services
+## 8. Children
 
-The application bundles or depends on software with its own behaviour and
-policies:
+Oneday is a network tool with no content directed at children, and it collects
+no data from anyone.
 
-- **mihomo (Clash.Meta) core** — <https://github.com/MetaCubeX/mihomo>.
-  Performs the actual proxying and DNS resolution.
-- **Tauri and the system WebView** — the user interface renders in the
-  operating system's web engine: Microsoft Edge WebView2 on Windows (subject to
-  the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement)),
-  WKWebView on macOS, WebKitGTK on Linux.
-- **External dashboards** — opening a web dashboard (metacubexd, Yacd, Zash
-  Board) loads a third-party site in your browser; it then talks to your local
-  core.
-- **GitHub** — hosts the source, releases and update metadata; it sees download
-  requests, and anything you post in issues is public.
-- **Your proxy and subscription providers**, and any WebDAV or DNS provider you
-  configure, are independent of this project and govern their own data handling.
-
-## 6. Your controls
-
-- *Settings → Miscellaneous → Auto Check Update* — turn off the update check.
-- *Settings → Miscellaneous → Auto Log Clean* — set log retention, or `Never Clean`.
-- Per-profile update interval — turn off automatic subscription refresh.
-- WebDAV backup is inactive until you enter server details, and can be cleared
-  at any time.
-- The IP information card only queries while the Home page is visible
-  (Section 4.5).
-- Everything else is a plain file on your disk: delete the application data
-  directory to remove all stored data.
-
-## 7. Children
-
-The application is a network tool with no content directed at children and no
-data collection of any kind.
-
-## 8. Changes
+## 9. Changes
 
 Changes to this policy are made in the repository and are visible in its Git
 history. The date at the top reflects the most recent change.
 
-## 9. Contact
+## 10. Contact
 
-Open an issue at
-<https://github.com/clash-verge-rev/clash-verge-rev/issues>. Please do not
-include logs or configuration files containing credentials in public issues.
+Open an issue at <https://github.com/XKHoshizora/Oneday/issues>. Do not include
+subscription links, node links or server addresses in public issues.
