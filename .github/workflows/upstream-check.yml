@@ -1,0 +1,45 @@
+name: Upstream Check
+
+on:
+  schedule:
+    # Mondays 01:00 UTC
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Open, update or close the upstream issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          GUIDE: ${{ github.server_url }}/${{ github.repository }}/blob/master/docs/ONEDAY-UPSTREAM.md
+        run: |
+          title="Upstream updates available"
+          report="$(bash scripts/upstream-check.sh)"
+          number="$(gh issue list --state open --author app/github-actions --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")"
+
+          if [ -z "$report" ]; then
+            echo "All pinned upstreams are current."
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "All pinned upstreams are current."
+            fi
+            exit 0
+          fi
+
+          printf '%s\n' "$report"
+          body="$(printf '@%s These pinned upstreams are behind. Pins and update steps: %s\n\n%s' "$OWNER" "$GUIDE" "$report")"
+          if [ -z "$number" ]; then
+            gh issue create --title "$title" --body "$body"
+          elif [ "$(gh issue view "$number" --json body --jq .body | tr -d '\r')" != "$body" ]; then
+            gh issue edit "$number" --body "$body"
+            gh issue comment "$number" --body "$body"
+          fi
