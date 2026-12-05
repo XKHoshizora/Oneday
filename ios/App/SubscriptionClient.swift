@@ -12,7 +12,7 @@ final class SubscriptionClient: @unchecked Sendable {
         let session = URLSession(configuration: .ephemeral, delegate: destinations, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.setValue("ClashMeta/1.19.33 Oneday/0.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("ClashMeta/1.19.34 Oneday/0.1", forHTTPHeaderField: "User-Agent")
         request.setValue("application/yaml, text/yaml, text/plain", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         if destinations.blockedRedirect { throw OnedayError.message("The subscription redirected to a local, private or non-HTTPS address.") }

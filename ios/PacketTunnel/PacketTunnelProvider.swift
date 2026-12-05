@@ -257,6 +257,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         pathLock.lock(); let index = path?.interfaceIndex ?? 0; pathLock.unlock()
         try PhysicalEgressBinding.apply(.decision(interfaceIndex: index), to: fd)
     }
+    func tunFailed(_ reason: String?) {
+        let error = OnedayError.message(reason ?? "The VPN interface stopped working.")
+        OnedayStore.writeError(error)
+        cancelTunnelWithError(error)
+    }
     func writeLog(_ message: String?) {}
 }
 

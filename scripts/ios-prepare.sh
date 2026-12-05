@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SDK_VERSION="v1.19.33-clash.3"
-SDK_SHA256="527462313d8353167fa453ece044da90f20bd4cb6d51e394c87af13ee372dd1d"
+SDK_VERSION="v1.19.34-clash.3"
+SDK_SHA256="0d0b5425da5fc2a079c79f0ceef83e40a52062d12acee444b9f7a2c009df00e7"
 SDK_BASE="https://github.com/ProjectClash/Clash/releases/download/$SDK_VERSION"
 
 if [[ ! -d "$ROOT/ios/Frameworks/Clash.xcframework" ]]; then
