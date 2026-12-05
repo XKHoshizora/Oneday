@@ -13,6 +13,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     private var listener: (any ClashInterfaceUpdateListenerProtocol)?
     private var service: ClashBoxService?
     private var bridge: PacketFlowBridge?
+    // The flow keeps one pending read; a bridge that replaces another only receives packets
+    // when both read through the same reader.
+    private lazy var packetReads = SharedPacketFlowReads(packetFlow)
     // Guarded by pathLock; `running` lets the path handler read the tunnel state off coreQueue.
     private var running = false
     private var checkedInterface: UInt32 = 0
@@ -211,7 +214,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
         guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
         if let settingsError { throw settingsError }
-        let bridge = PacketFlowBridge(packetFlow: packetFlow, maxPendingPackets: 256, maxPendingBytes: 1024 * 1024) { [weak self] error in
+        let bridge = PacketFlowBridge(packetFlow: packetReads, maxPendingPackets: 256, maxPendingBytes: 1024 * 1024) { [weak self] error in
             OnedayStore.writeError(error)
             self?.cancelTunnelWithError(error)
         }
