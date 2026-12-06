@@ -62,7 +62,7 @@ const pages = ['连接与节点', '分流']
 const motion = (): ScrollBehavior =>
   matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 
-function nodeLabel(result: NodeResult | undefined) {
+function nodeLabel(result: NodeResult | undefined, type: string) {
   if (!result) return null
   if (result.running) return <span className="node-check">…</span>
   if (result.skipped) return <span className="node-check">未测</span>
@@ -70,7 +70,7 @@ function nodeLabel(result: NodeResult | undefined) {
     return <span className="node-check ok">{result.delay} ms</span>
   return (
     <span className="node-check bad">
-      {classifyFailure(result.failure ?? '').short}
+      {classifyFailure(result.failure ?? '', type).short}
     </span>
   )
 }
@@ -327,8 +327,11 @@ export function App() {
   function checkLine() {
     const result = checks[selected]
     if (!result || result.skipped) return null
+    const type = nodes.find((node) => node.name === selected)?.type ?? ''
     const failure =
-      result.failure === undefined ? undefined : classifyFailure(result.failure)
+      result.failure === undefined
+        ? undefined
+        : classifyFailure(result.failure, type)
     const failed = stages.findIndex((item) => item.stage === failure?.stage)
     return (
       <div className="check">
@@ -701,7 +704,7 @@ export function App() {
                             <strong>{node.name}</strong>
                             <small>{protocolLabel(node)}</small>
                           </span>
-                          {nodeLabel(checks[node.name])}
+                          {nodeLabel(checks[node.name], node.type)}
                           <span className="radio" />
                         </button>
                       )
