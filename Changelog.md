@@ -20,3 +20,4 @@
 - Show whether each node works, with its latency or the step where it fails, before and after connecting.
 - Fix a connection that showed connected but carried no traffic after reconnecting or after the network changed, and update the core to mihomo 1.19.34.
 - Update the mainland China domain and address lists to 2026-12-05; the address list now holds only ranges that are routed.
+- Fix the node check reporting an unreachable Hysteria2 node as connected and asking for a UUID; it now points to the port or UDP, the password, or the certificate fingerprint.

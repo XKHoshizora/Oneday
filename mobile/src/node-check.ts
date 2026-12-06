@@ -21,8 +21,10 @@ export const stages: { stage: Exclude<Stage, 'unknown'>; label: string }[] = [
 ]
 
 // The core words every failure as text; none of these causes proves the node is blocked.
-export function classifyFailure(message: string): Failure {
-  const connect = message.includes('connect error:')
+// Only a failure after the node accepted the connection quotes the test request, whatever the protocol.
+export function classifyFailure(message: string, type: string): Failure {
+  const request = message.includes('Head "')
+  const hysteria2 = type === 'hysteria2'
   if (/dns resolve failed|no such host|couldn't find ip/i.test(message))
     return {
       stage: 'resolve',
@@ -37,12 +39,15 @@ export function classifyFailure(message: string): Failure {
       title: '节点端口拒绝连接',
       hint: '检查端口，或确认节点服务在运行。',
     }
-  if (connect && /deadline exceeded|i\/o timeout|timed out/i.test(message))
+  if (!request && /deadline exceeded|i\/o timeout|timed out/i.test(message))
     return {
       stage: 'connect',
       short: '超时',
       title: '连接节点超时',
-      hint: '当前网络到不了节点，换个网络可以帮助判断。',
+      // UDP gets no refusal from a closed port, so a wrong port also ends here.
+      hint: hysteria2
+        ? '检查端口，或当前网络是否限制 UDP。'
+        : '当前网络到不了节点，换个网络可以帮助判断。',
     }
   if (/REALITY authentication failed/i.test(message))
     return {
@@ -51,7 +56,21 @@ export function classifyFailure(message: string): Failure {
       title: 'REALITY 认证失败',
       hint: '公钥或 short ID 与节点不一致。',
     }
-  if (connect && /tls:|x509|certificate|handshake/i.test(message))
+  if (/authentication failed, status code/i.test(message))
+    return {
+      stage: 'auth',
+      short: '认证失败',
+      title: 'Hysteria2 认证失败',
+      hint: '密码与节点不一致。',
+    }
+  if (/certificate fingerprints do not match/i.test(message))
+    return {
+      stage: 'auth',
+      short: '证书不符',
+      title: '节点证书与指纹不一致',
+      hint: '检查证书指纹（pinSHA256）。',
+    }
+  if (!request && /tls:|x509|certificate|handshake/i.test(message))
     return {
       stage: 'auth',
       short: '握手失败',
@@ -59,14 +78,16 @@ export function classifyFailure(message: string): Failure {
       hint: '检查 SNI（服务器名称）。',
     }
   if (
-    !connect &&
+    request &&
     /EOF|reset by peer|deadline exceeded|timed out|broken pipe/i.test(message)
   )
     return {
       stage: 'request',
       short: '无响应',
       title: '节点已连上，但请求没有返回',
-      hint: '检查用户 ID（UUID），或节点能否访问外网。',
+      hint: hysteria2
+        ? '检查节点能否访问外网。'
+        : '检查用户 ID（UUID），或节点能否访问外网。',
     }
   return { stage: 'unknown', short: '失败', title: '原因未定', hint: message }
 }
