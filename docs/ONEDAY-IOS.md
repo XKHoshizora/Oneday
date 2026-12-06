@@ -89,7 +89,7 @@ VPN traffic forwarding, DNS behavior, network changes, and extension memory stil
 
 ## TestFlight
 
-[`ios-testflight.yml`](../.github/workflows/ios-testflight.yml) archives and uploads a build whenever a merge to `master` touches `ios/`, `mobile/` or `scripts/ios-prepare.sh`, and can also be started by hand from the Actions tab. The build number is the UTC date and time (`YYYYMMDD.HHMM`), so it keeps rising across automatic and manual uploads. Signing is automatic through an App Store Connect API key, stored as the repository secrets `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and `APP_STORE_CONNECT_PRIVATE_KEY` (the full `.p8` text).
+[`ios-testflight.yml`](../.github/workflows/ios-testflight.yml) archives and uploads a build whenever a merge to `master` touches `ios/`, `mobile/` or `scripts/ios-prepare.sh`, and can also be started by hand from the Actions tab. The build number is the UTC date and time (`YYYYMMDD.HHMM`), so it keeps rising across automatic and manual uploads. Signing is automatic through an App Store Connect API key, stored as the repository secrets `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and `APP_STORE_CONNECT_PRIVATE_KEY` (the full `.p8` text). Each run creates an Apple Development certificate on its fresh runner and revokes it at the end with [`ios-revoke-ci-certificate.mjs`](../scripts/ios-revoke-ci-certificate.mjs), because the account stops issuing new ones once too many exist.
 
 A manual upload uses the same [`ExportOptions.plist`](../ios/ExportOptions.plist): run `scripts/ios-prepare.sh`, archive the `Oneday` scheme in Release with `CURRENT_PROJECT_VERSION` set, then export with `-exportOptionsPlist ios/ExportOptions.plist`.
 
