@@ -79,6 +79,13 @@ jobs:
             -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
 
+      - name: Revoke this run's development certificate
+        if: always()
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: node scripts/ios-revoke-ci-certificate.mjs
+
       - name: Remove the App Store Connect key
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
