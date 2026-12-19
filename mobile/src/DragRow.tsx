@@ -12,6 +12,18 @@ function haptic(kind: 'lift' | 'step' | 'drop') {
   callNative('haptic', { kind }).catch(() => {})
 }
 
+// iOS can take a held touch for its own gesture and never report the end of it, which would
+// leave the row lifted; the next touch on any row puts it back.
+function settle() {
+  for (const list of document.querySelectorAll('.reordering')) {
+    list.classList.remove('reordering')
+    for (const row of list.querySelectorAll<HTMLElement>('.drag-row')) {
+      row.classList.remove('lifting')
+      row.style.transform = ''
+    }
+  }
+}
+
 const holdMs = 380
 const edge = 90
 
@@ -161,6 +173,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       onTouchStart={(event) => {
         const touch = event.touches[0]
         suppressClickRef.current = false
+        settle()
         if (event.touches.length !== 1) return end(false)
         dragRef.current = {
           timer: window.setTimeout(begin, holdMs),

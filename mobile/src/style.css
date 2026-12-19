@@ -600,6 +600,7 @@ input::placeholder {
 .drag-row {
   position: relative;
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .reordering > .drag-row {
@@ -613,6 +614,10 @@ input::placeholder {
   z-index: 2;
   transition: none;
   opacity: 1;
+}
+/* On the row itself the scale would also stretch the distance it is dragged. */
+.reordering > .drag-row.lifting > *,
+.reordering > .drag-row.lifting::before {
   animation: lift 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
 }
 /* The row's own content ends at the card's padding; the lifted plate reaches past it. */
