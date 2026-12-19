@@ -7,6 +7,7 @@ import {
   normalizeProfile,
   parseNodes,
   runtimeConfig,
+  type Source,
 } from './profile'
 
 const fixture = `proxies:
@@ -123,5 +124,22 @@ describe('Clash subscription import', () => {
       'Reality',
       'New',
     ])
+  })
+
+  it('keeps the names of nodes that repeat an earlier group when they are reordered', () => {
+    const first = { id: 'a', kind: 'file' as const, name: 'a', yaml: fixture }
+    const second: Source = {
+      ...first,
+      id: 'b',
+      yaml: fixture.replace('name: Hy2', 'name: Reality 2'),
+    }
+    const names = (source: Source) =>
+      Object.fromEntries(
+        groupNodes([first, source])[1].nodes.map((node) => [
+          node.name,
+          node.type,
+        ]),
+      )
+    expect(names(moveNode(second, 1, 0))).toEqual(names(second))
   })
 })

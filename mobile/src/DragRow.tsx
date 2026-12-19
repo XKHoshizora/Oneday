@@ -9,7 +9,6 @@ type DragRowProps = {
 const holdMs = 380
 const edge = 90
 
-// A row that is held, then dragged, to a new place among its siblings in the same parent.
 export function DragRow({ index, onMove, children }: DragRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{

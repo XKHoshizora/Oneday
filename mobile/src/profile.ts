@@ -67,25 +67,35 @@ export function groupNodes(sources: Source[]): Group[] {
       (a, b) =>
         Number(a.kind === 'standalone') - Number(b.kind === 'standalone'),
     )
-    .map((source) => ({
-      source,
-      nodes: orderedNodes(source).map((node) => ({
+    .map((source) => {
+      // Names are made unique in the source's own order, so reordering never renames a node.
+      const nodes = parseNodes(source.yaml).map((node) => ({
         ...node,
         name: uniqueName(node.name, taken),
-      })),
-    }))
+        original: node.name,
+      }))
+      return {
+        source,
+        nodes: ordered(source, nodes, (node) => node.original).map(
+          ({ original: _, ...node }) => node as ClashNode,
+        ),
+      }
+    })
 }
 
 // Nodes the saved order doesn't name, such as ones a subscription added, keep their place after it.
 export function orderedNodes(source: Source): ClashNode[] {
-  const nodes = parseNodes(source.yaml)
-  if (!source.order) return nodes
-  const rank = new Map(source.order.map((name, index) => [name, index]))
-  const at = (node: ClashNode) => rank.get(node.name) ?? rank.size
-  return nodes
-    .map((node, index) => ({ node, index }))
-    .sort((a, b) => at(a.node) - at(b.node) || a.index - b.index)
-    .map(({ node }) => node)
+  return ordered(source, parseNodes(source.yaml), (node) => node.name)
+}
+
+function ordered<T>(source: Source, items: T[], name: (item: T) => string) {
+  if (!source.order) return items
+  const rank = new Map(source.order.map((value, index) => [value, index]))
+  const at = (item: T) => rank.get(name(item)) ?? rank.size
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => at(a.item) - at(b.item) || a.index - b.index)
+    .map(({ item }) => item)
 }
 
 export function moveNode(source: Source, from: number, to: number): Source {

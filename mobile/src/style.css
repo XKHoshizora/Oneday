@@ -597,7 +597,6 @@ input::placeholder {
 .group-head .text-button {
   margin-left: 10px;
 }
-/* A held row lifts off the list and the others make room as it passes. */
 .drag-row {
   position: relative;
   -webkit-touch-callout: none;
