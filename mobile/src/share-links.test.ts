@@ -142,7 +142,44 @@ describe('share link import', () => {
       parseShareLinks('vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9'),
     ).toThrow('vmess://')
     expect(() =>
-      parseShareLinks(reality.replace('type=tcp', 'type=xhttp')),
-    ).toThrow('xhttp')
+      parseShareLinks(reality.replace('type=tcp', 'type=kcp')),
+    ).toThrow('kcp')
+  })
+
+  it('maps XHTTP path, host, mode and extra settings', () => {
+    const extra = encodeURIComponent(
+      JSON.stringify({
+        xPaddingBytes: '100-1000',
+        noGRPCHeader: true,
+        xmux: { maxConcurrency: '16-32', hKeepAlivePeriod: 30 },
+      }),
+    )
+    const link = reality
+      .replace('flow=xtls-rprx-vision&', '')
+      .replace(
+        'type=tcp&headerType=none',
+        `type=xhttp&path=%2Fup&host=cdn.example.org&mode=auto&extra=${extra}`,
+      )
+    expect(parseShareLinks(link).nodes[0]).toMatchObject({
+      network: 'xhttp',
+      'xhttp-opts': {
+        path: '/up',
+        host: 'cdn.example.org',
+        'x-padding-bytes': '100-1000',
+        'no-grpc-header': true,
+        'reuse-settings': {
+          'max-concurrency': '16-32',
+          'h-keep-alive-period': 30,
+        },
+      },
+    })
+    expect(parseShareLinks(link).nodes[0]['xhttp-opts']).not.toHaveProperty(
+      'mode',
+    )
+    expect(() =>
+      parseShareLinks(
+        link.replace(extra, encodeURIComponent('{"downloadSettings":{}}')),
+      ),
+    ).toThrow('downloadSettings')
   })
 })

@@ -130,6 +130,8 @@ function vless(link: string): ClashNode {
       path: query.path || '/',
       ...(query.host ? { host: query.host.split(',') } : {}),
     }
+  } else if (network === 'xhttp') {
+    node['xhttp-opts'] = xhttp(query)
   } else if (network !== 'tcp') {
     throw new Error(`暂不支持 ${network} 传输方式。`)
   } else if (query.headerType && query.headerType !== 'none') {
@@ -137,6 +139,51 @@ function vless(link: string): ClashNode {
   }
   return node
 }
+
+// Xray carries the less common XHTTP settings as JSON in `extra`, under its own key names.
+function xhttp(query: Record<string, string>) {
+  let extra: Record<string, unknown> = {}
+  if (query.extra) {
+    try {
+      extra = JSON.parse(query.extra)
+    } catch {
+      throw new Error('无法解析 xhttp 的 extra 参数。')
+    }
+  }
+  // A separate download route is a second outbound; importing only the upload half would not connect.
+  if (extra.downloadSettings)
+    throw new Error('暂不支持 xhttp 的上下行分离（downloadSettings）。')
+  const mode = query.mode || extra.mode
+  const options: Record<string, unknown> = { path: query.path || '/' }
+  if (query.host) options.host = query.host
+  if (mode && mode !== 'auto') options.mode = mode
+  for (const [from, to] of xhttpExtraKeys)
+    if (extra[from] !== undefined) options[to] = extra[from]
+  const reuse = extra.xmux as Record<string, unknown> | undefined
+  if (reuse)
+    options['reuse-settings'] = Object.fromEntries(
+      xhttpReuseKeys
+        .filter(([from]) => reuse[from] !== undefined)
+        .map(([from, to]) => [to, reuse[from]]),
+    )
+  return options
+}
+
+const xhttpExtraKeys = [
+  ['headers', 'headers'],
+  ['noGRPCHeader', 'no-grpc-header'],
+  ['xPaddingBytes', 'x-padding-bytes'],
+  ['scMaxEachPostBytes', 'sc-max-each-post-bytes'],
+  ['scMinPostsIntervalMs', 'sc-min-posts-interval-ms'],
+]
+const xhttpReuseKeys = [
+  ['maxConcurrency', 'max-concurrency'],
+  ['maxConnections', 'max-connections'],
+  ['cMaxReuseTimes', 'c-max-reuse-times'],
+  ['hMaxRequestTimes', 'h-max-request-times'],
+  ['hMaxReusableSecs', 'h-max-reusable-secs'],
+  ['hKeepAlivePeriod', 'h-keep-alive-period'],
+]
 
 function shadowrocketQuery(query: Record<string, string>) {
   const obfs = query.obfs || 'tcp'
