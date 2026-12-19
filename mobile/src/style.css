@@ -603,14 +603,43 @@ input::placeholder {
   user-select: none;
 }
 .reordering > .drag-row {
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s;
+  opacity: 0.5;
 }
 .reordering > .drag-row.lifting {
+  --lifted: color-mix(in srgb, var(--card) 86%, var(--accent));
   z-index: 2;
   transition: none;
-  background: var(--card);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
-  border-radius: 14px;
+  opacity: 1;
+  animation: lift 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+/* The row's own content ends at the card's padding; the lifted plate reaches past it. */
+.drag-row.lifting::before {
+  content: "";
+  position: absolute;
+  inset: 0 -14px;
+  z-index: -1;
+  border-radius: 16px;
+  background: var(--lifted);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 14px 32px rgb(0 0 0 / 0.3);
+}
+.drag-row.lifting .swipe-content {
+  background: var(--lifted);
+}
+.drag-row.lifting .node {
+  border-top-color: transparent;
+}
+@keyframes lift {
+  from {
+    scale: 1;
+  }
+  to {
+    scale: 1.035;
+  }
 }
 /* A swiped row reveals an inset button that springs in, not a flat red strip. */
 .swipe-row {

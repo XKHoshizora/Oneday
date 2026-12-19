@@ -1,9 +1,15 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef } from 'react'
 
+import { callNative } from './bridge'
+
 type DragRowProps = {
   index: number
   onMove: (from: number, to: number) => void | Promise<void>
   children: ReactNode
+}
+
+function haptic(kind: 'lift' | 'step' | 'drop') {
+  callNative('haptic', { kind }).catch(() => {})
 }
 
 const holdMs = 380
@@ -41,6 +47,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       if (position > index && middle > center)
         target = Math.max(target, position)
     })
+    if (target !== state.target) haptic('step')
     state.target = target
     const first = state.tops[0]
     const last = state.tops[state.rows.length - 1]
@@ -72,6 +79,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     state.active = true
     state.target = index
     suppressClickRef.current = true
+    haptic('lift')
     row.classList.add('lifting')
     row.parentElement.classList.add('reordering')
   }
@@ -90,6 +98,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     row?.parentElement?.classList.remove('reordering')
     row?.classList.remove('lifting')
     if (!row || !commit || state.target === index) return clear()
+    haptic('drop')
     const slot = state.rows[state.target]
     const top =
       state.target > index
