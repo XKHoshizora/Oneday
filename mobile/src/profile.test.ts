@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   groupNodes,
+  moveNode,
   normalizeProfile,
   parseNodes,
   runtimeConfig,
@@ -105,5 +106,22 @@ describe('Clash subscription import', () => {
         chinaLists: true,
       }),
     ).toThrow()
+  })
+
+  it('keeps a moved node in place when its subscription adds and drops nodes', () => {
+    const source = { id: 's', kind: 'subscription' as const, name: 's' }
+    const moved = moveNode({ ...source, yaml: fixture }, 1, 0)
+    const names = (yaml: string) =>
+      groupNodes([{ ...moved, yaml }])[0].nodes.map((node) => node.name)
+    expect(names(fixture)).toEqual(['Hy2', 'Reality'])
+    const added = fixture.replace(
+      'proxies:',
+      'proxies:\n  - {name: New, type: hysteria2, server: example.net, port: 1}',
+    )
+    expect(names(added)).toEqual(['Hy2', 'Reality', 'New'])
+    expect(names(added.replace(/ {2}- name: Hy2[\s\S]*$/, ''))).toEqual([
+      'Reality',
+      'New',
+    ])
   })
 })

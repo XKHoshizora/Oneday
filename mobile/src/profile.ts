@@ -14,6 +14,8 @@ export type Source = {
   name: string
   url?: string
   yaml: string
+  // The user's own order, by the names in `yaml`, so it outlives a subscription update.
+  order?: string[]
 }
 export type Profile = { sources: Source[]; selectedNode?: string }
 export type Group = { source: Source; nodes: ClashNode[] }
@@ -67,11 +69,29 @@ export function groupNodes(sources: Source[]): Group[] {
     )
     .map((source) => ({
       source,
-      nodes: parseNodes(source.yaml).map((node) => ({
+      nodes: orderedNodes(source).map((node) => ({
         ...node,
         name: uniqueName(node.name, taken),
       })),
     }))
+}
+
+// Nodes the saved order doesn't name, such as ones a subscription added, keep their place after it.
+export function orderedNodes(source: Source): ClashNode[] {
+  const nodes = parseNodes(source.yaml)
+  if (!source.order) return nodes
+  const rank = new Map(source.order.map((name, index) => [name, index]))
+  const at = (node: ClashNode) => rank.get(node.name) ?? rank.size
+  return nodes
+    .map((node, index) => ({ node, index }))
+    .sort((a, b) => at(a.node) - at(b.node) || a.index - b.index)
+    .map(({ node }) => node)
+}
+
+export function moveNode(source: Source, from: number, to: number): Source {
+  const names = orderedNodes(source).map((node) => node.name)
+  names.splice(to, 0, ...names.splice(from, 1))
+  return { ...source, order: names }
 }
 
 export function nodesToYaml(nodes: ClashNode[]) {
