@@ -1,21 +1,17 @@
-import {
-  type CSSProperties,
-  Fragment,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 import { callNative, type AppState } from './bridge'
+import { DragRow } from './DragRow'
 import { classifyFailure, type NodeResult, stages } from './node-check'
 import { Power } from './Power'
 import {
   type ClashNode,
   type Group,
   groupNodes,
+  moveNode,
   nodesToYaml,
   normalizeProfile,
-  parseNodes,
+  orderedNodes,
   type Profile,
   probeConfig,
   runtimeConfig,
@@ -388,7 +384,7 @@ export function App() {
           kind: 'standalone',
           name: standaloneName,
           yaml: nodesToYaml(
-            mergeLinks(current ? parseNodes(current.yaml) : [], added),
+            mergeLinks(current ? orderedNodes(current) : [], added),
           ),
         }
         await commit(
@@ -708,37 +704,59 @@ export function App() {
                           <span className="radio" />
                         </button>
                       )
-                      return source.kind === 'standalone' ? (
-                        <SwipeRow
-                          key={node.name}
-                          label="删除"
-                          locked={connected || transition}
-                          onDelete={() =>
-                            remove(() => {
-                              const remaining = parseNodes(source.yaml).filter(
-                                (_, position) => position !== index,
-                              )
-                              return commit(
-                                remaining.length
-                                  ? sources.map((item) =>
-                                      item === source
-                                        ? {
-                                            ...item,
-                                            yaml: nodesToYaml(remaining),
-                                          }
-                                        : item,
-                                    )
-                                  : sources.filter((item) => item !== source),
+                      const move = (from: number, to: number) =>
+                        connected || transition
+                          ? setError('断开连接后才能调整顺序。')
+                          : action(() =>
+                              commit(
+                                sources.map((item) =>
+                                  item === source
+                                    ? moveNode(item, from, to)
+                                    : item,
+                                ),
                                 selected,
                                 false,
-                              )
-                            })
-                          }
-                        >
-                          {row}
-                        </SwipeRow>
-                      ) : (
-                        <Fragment key={node.name}>{row}</Fragment>
+                              ),
+                            )
+                      return (
+                        <DragRow key={node.name} index={index} onMove={move}>
+                          {source.kind === 'standalone' ? (
+                            <SwipeRow
+                              label="删除"
+                              locked={connected || transition}
+                              onDelete={() =>
+                                remove(() => {
+                                  const remaining = orderedNodes(source).filter(
+                                    (_, position) => position !== index,
+                                  )
+                                  return commit(
+                                    remaining.length
+                                      ? sources.map((item) =>
+                                          item === source
+                                            ? {
+                                                ...item,
+                                                yaml: nodesToYaml(remaining),
+                                                order: remaining.map(
+                                                  (node) => node.name,
+                                                ),
+                                              }
+                                            : item,
+                                        )
+                                      : sources.filter(
+                                          (item) => item !== source,
+                                        ),
+                                    selected,
+                                    false,
+                                  )
+                                })
+                              }
+                            >
+                              {row}
+                            </SwipeRow>
+                          ) : (
+                            row
+                          )}
+                        </DragRow>
                       )
                     })}
                   </div>

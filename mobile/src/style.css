@@ -597,6 +597,21 @@ input::placeholder {
 .group-head .text-button {
   margin-left: 10px;
 }
+.drag-row {
+  position: relative;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.reordering > .drag-row {
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.reordering > .drag-row.lifting {
+  z-index: 2;
+  transition: none;
+  background: var(--card);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
+  border-radius: 14px;
+}
 /* A swiped row reveals an inset button that springs in, not a flat red strip. */
 .swipe-row {
   position: relative;
