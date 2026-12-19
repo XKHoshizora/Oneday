@@ -1,9 +1,27 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef } from 'react'
 
+import { callNative } from './bridge'
+
 type DragRowProps = {
   index: number
   onMove: (from: number, to: number) => void | Promise<void>
   children: ReactNode
+}
+
+function haptic(kind: 'lift' | 'step' | 'drop') {
+  callNative('haptic', { kind }).catch(() => {})
+}
+
+// iOS can take a held touch for its own gesture and never report the end of it, which would
+// leave the row lifted; the next touch on any row puts it back.
+function settle() {
+  for (const list of document.querySelectorAll('.reordering')) {
+    list.classList.remove('reordering')
+    for (const row of list.querySelectorAll<HTMLElement>('.drag-row')) {
+      row.classList.remove('lifting')
+      row.style.transform = ''
+    }
+  }
 }
 
 const holdMs = 380
@@ -41,6 +59,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       if (position > index && middle > center)
         target = Math.max(target, position)
     })
+    if (target !== state.target) haptic('step')
     state.target = target
     const first = state.tops[0]
     const last = state.tops[state.rows.length - 1]
@@ -72,6 +91,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     state.active = true
     state.target = index
     suppressClickRef.current = true
+    haptic('lift')
     row.classList.add('lifting')
     row.parentElement.classList.add('reordering')
   }
@@ -90,6 +110,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     row?.parentElement?.classList.remove('reordering')
     row?.classList.remove('lifting')
     if (!row || !commit || state.target === index) return clear()
+    haptic('drop')
     const slot = state.rows[state.target]
     const top =
       state.target > index
@@ -152,6 +173,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       onTouchStart={(event) => {
         const touch = event.touches[0]
         suppressClickRef.current = false
+        settle()
         if (event.touches.length !== 1) return end(false)
         dragRef.current = {
           timer: window.setTimeout(begin, holdMs),

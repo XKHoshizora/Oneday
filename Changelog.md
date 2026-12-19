@@ -23,3 +23,4 @@
 - Fix the node check reporting an unreachable Hysteria2 node as connected and asking for a UUID; it now points to the port or UDP, the password, or the certificate fingerprint.
 - Import vless:// links that use the XHTTP transport, which were refused as unsupported.
 - Reorder nodes within a group by holding one and dragging it; the order is kept when a subscription updates.
+- Show when a held node can be dragged: it lifts as a card with a tap of haptic feedback, and ticks as it passes each place.

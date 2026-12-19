@@ -168,6 +168,13 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
                 defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
                 return ["results": try await nodeTester.test(configuration: configuration, names: names)]
             }
+        case "haptic":
+            switch args["kind"] as? String {
+            case "lift": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "step": UISelectionFeedbackGenerator().selectionChanged()
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            return true
         case "getTraffic": return await tunnel.traffic()
         case "disconnect": tunnel.disconnect(); return true
         default: throw OnedayError.message("Unsupported app operation.")
