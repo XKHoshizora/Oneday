@@ -154,7 +154,8 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             case "connected", "reasserting":
                 return ["session": try await tunnel.test(names)]
             case "connecting", "disconnecting":
-                throw OnedayError.message("VPN 正在连接或断开，请稍后再试。")
+                // The same answer as for a batch that a connection stopped.
+                return ["results": Dictionary(names.map { ($0, ["skipped": true]) }) { first, _ in first }]
             default:
                 var task = UIBackgroundTaskIdentifier.invalid
                 task = UIApplication.shared.beginBackgroundTask {

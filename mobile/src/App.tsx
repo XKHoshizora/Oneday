@@ -61,6 +61,8 @@ function protocolLabel(node: ClashNode) {
 const store = createStore(callNative)
 const noGroups: Group[] = []
 const noRules: CustomRule[] = []
+// Results show after each batch, and the app takes at most 500 nodes in one.
+const testBatch = 40
 
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure)
@@ -249,30 +251,42 @@ export function App() {
     if (transition) return
     setError('')
     const tested = groups
-    const started = Object.fromEntries(
-      names.map((name) => [name, { running: true }]),
-    )
-    const running = byKey(tested, started)
-    setResults((current) => ({ ...current, ...running }))
-    try {
-      // The app returns the results; a tunnel only says which session took the checks, and reports them later.
-      const reply = await callNative<{
-        results?: Record<string, NodeResult>
-        session?: string
-      }>('testNodes', { configuration: probeConfig(tested), names })
-      const taken = byKey(tested, reply.results ?? started, reply.session)
+    const configuration = probeConfig(tested)
+    const all = (ids: string[], result: NodeResult) =>
+      Object.fromEntries(ids.map((id) => [id, result]))
+    const settle = (settled: Record<string, NodeResult>) =>
       setResults((current) => ({
         ...current,
         ...Object.fromEntries(
-          Object.entries(taken).filter(([key]) => current[key]?.running),
+          Object.entries(settled).filter(([key]) => current[key]?.running),
         ),
       }))
+    const started = byKey(tested, all(names, { running: true }))
+    setResults((current) => ({ ...current, ...started }))
+    let rest = names
+    try {
+      while (rest.length > 0) {
+        const batch = rest.slice(0, testBatch)
+        // The app returns the results; a tunnel only says which session took the checks, and reports them later.
+        const { results: finished, session: taker } = await callNative<{
+          results?: Record<string, NodeResult>
+          session?: string
+        }>('testNodes', { configuration, names: batch })
+        settle(byKey(tested, finished ?? all(batch, { running: true }), taker))
+        rest = rest.slice(testBatch)
+        // The app stops testing when the VPN connects.
+        if (Object.values(finished ?? {}).some(({ skipped }) => skipped)) {
+          settle(byKey(tested, all(rest, { skipped: true })))
+          return
+        }
+      }
     } catch (failure) {
       setError(message(failure))
+      const waiting = byKey(tested, all(rest, { running: true }))
       setResults((current) =>
         Object.fromEntries(
           Object.entries(current).filter(
-            ([key, result]) => !(result.running && key in running),
+            ([key, result]) => !(result.running && key in waiting),
           ),
         ),
       )
