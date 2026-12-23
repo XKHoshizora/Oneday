@@ -45,5 +45,5 @@
 - Accept `insecure=true` in VLESS and Hysteria2 links, and apply their certificate pin, certificate name and ECH settings.
 - Import the rest of a paste when one of its links is not supported, and say why that one was left out.
 - Fix garbled node names that contain a percent sign.
-- Fix Hysteria2 links with an @ in the password, and VLESS links with a base64 address losing their TLS and transport settings.
+- Fix Hysteria2 links with an @ in the password, and VLESS links with a base64 address or Shadowrocket's settings losing their TLS and transport.
 - Refuse links whose server expects an Xray finalmask, which could not connect.

@@ -135,11 +135,15 @@ describe('share link import', () => {
         'http-opts': { path: ['/a'], headers: { Host: ['a.test'] } },
       },
     ],
-  ])('maps a base64 address with %s', (query, expected) => {
+  ])('maps %s on a plain or base64 address', (query, expected) => {
     const address = plain.slice('vless://'.length)
+    const [first, ...others] = query.split('&')
     for (const link of [
+      `${plain}?${query}`,
+      `vless://none:${address}?${query}`,
       `vless://${btoa(address)}?${query}`,
       `vless://${btoa(`${address}?${query}`)}`,
+      `vless://${btoa(`${address}?${first}`)}?${others.join('&')}`,
     ])
       expect(parseShareLinks(link).nodes[0]).toMatchObject(expected)
   })
@@ -168,6 +172,14 @@ describe('share link import', () => {
 
   it.each([
     ['insecure=true', { 'skip-cert-verify': true }],
+    [
+      `allowInsecure=1&fingerprint=${'ab'.repeat(32)}`,
+      { 'skip-cert-verify': true, fingerprint: 'ab'.repeat(32) },
+    ],
+    [
+      `pinSHA256=${'ab'.repeat(32)}&pinSHA256=`,
+      { fingerprint: 'ab'.repeat(32) },
+    ],
     [
       'obfs=gecko&obfs-password=x&minPacketSize=600&maxPacketSize=1100',
       { 'obfs-min-packet-size': 600, 'obfs-max-packet-size': 1100 },
@@ -281,6 +293,10 @@ describe('share link import', () => {
       `fm=${encodeURIComponent('{"tcp":[{"type":"fragment"}]}')}`,
       { network: 'tcp' },
     ],
+    [
+      `fm=${encodeURIComponent('{"udp":[{"type":"salamander"}]}')}`,
+      { network: 'tcp' },
+    ],
     ['packetEncoding=packet', { 'packet-addr': true }],
     ['security=tls&allowInsecure=true', { 'skip-cert-verify': true }],
     [
@@ -307,6 +323,16 @@ describe('share link import', () => {
     )
   })
 
+  it('verifies the server when a link says so, whatever its other names for it say', () => {
+    for (const link of [
+      'hy2://fixture@node.example.net?insecure=0&allowInsecure=1',
+      `${plain}?security=tls&insecure=0&allowInsecure=1`,
+    ])
+      expect(parseShareLinks(link).nodes[0]).not.toHaveProperty(
+        'skip-cert-verify',
+      )
+  })
+
   it('keeps readable names that contain a bare percent sign', () => {
     const names = parseShareLinks(
       `${plain}#100% 节点 ${plain}#%E8%8A%82%E7%82%B9%20100%`,
@@ -331,6 +357,9 @@ describe('share link import', () => {
         sessionIDPlacement: 'header',
         sessionKey: 'X-Session',
         uplinkHTTPMethod: 'PUT',
+        xPaddingObfsMode: true,
+        uplinkDataPlacement: 'header',
+        uplinkDataKey: '',
         xmux: { maxConcurrency: '16-32', hKeepAlivePeriod: 30 },
       }),
       // Marzban and 3x-ui form-encode the query, so spaces arrive as "+".
@@ -352,6 +381,11 @@ describe('share link import', () => {
         'session-placement': 'header',
         'session-key': 'X-Session',
         'uplink-http-method': 'PUT',
+        // Xray's own defaults, which its links leave out and mihomo doesn't know.
+        'x-padding-key': 'x_padding',
+        'x-padding-placement': 'queryInHeader',
+        'x-padding-method': 'repeat-x',
+        'uplink-data-key': 'X-Data',
         'reuse-settings': {
           'max-concurrency': '16-32',
           'h-keep-alive-period': 30,

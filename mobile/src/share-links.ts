@@ -77,27 +77,32 @@ const transportNames = new Map([
 ])
 
 // The browsers mihomo can imitate. Links default to chrome, and for a name outside this list
-// mihomo would silently fall back to its own TLS hello, which REALITY cannot use.
+// mihomo would silently fall back to its own TLS hello, which REALITY cannot use. Only "unsafe"
+// asks for that hello.
 const browsers =
   /^(chrome|firefox|safari|ios|android|edge|360|qq|random|randomized|chrome120|firefox120|safari16)$/
 
 function vless(link: string): ClashNode {
-  const shadowrocket = link.match(shadowrocketPattern)
+  // The base64 can hold settings and a name too, with more of them behind it.
+  const [, encoded, rest = ''] = link.match(shadowrocketPattern) ?? []
   let url: URL
+  let outer: URL
   try {
     url = new URL(
-      shadowrocket
-        ? `vless://${atob(shadowrocket[1].replace(/-/g, '+').replace(/_/g, '/')).replace(/^[^:@]*:/, '')}${shadowrocket[2] ?? ''}`
-        : link,
+      encoded ? `vless://${new TextDecoder().decode(bytes(encoded))}` : link,
     )
+    outer = encoded ? new URL(`vless://outer${rest}`) : url
   } catch {
     throw new Error('无法解析 vless:// 链接。')
   }
-  const parsed = parseQuery(url.search.slice(1))
-  const query = shadowrocket ? shadowrocketQuery(parsed) : parsed
+  const query = standardKeys({
+    ...parseQuery(url.search.slice(1)),
+    ...parseQuery(outer.search.slice(1)),
+  })
   const server = url.hostname.replace(/^\[|\]$/g, '')
   const port = Number(url.port)
-  const uuid = decode(url.username)
+  // Shadowrocket puts the encryption method before the ID.
+  const uuid = decode(url.password || url.username)
   if (!uuid || !server || !port)
     throw new Error('vless:// 链接缺少用户 ID、服务器或端口。')
 
@@ -105,7 +110,10 @@ function vless(link: string): ClashNode {
   const type = transportNames.get(query.type) ?? (query.type || 'tcp')
   const network = type === 'tcp' && query.headerType === 'http' ? 'http' : type
   const node: ClashNode = {
-    name: decode(url.hash.slice(1)) || query.remarks || `${server}:${port}`,
+    name:
+      decode(outer.hash.slice(1) || url.hash.slice(1)) ||
+      query.remarks ||
+      `${server}:${port}`,
     type: 'vless',
     server,
     port,
@@ -116,7 +124,8 @@ function vless(link: string): ClashNode {
   if (query.encryption && query.encryption !== 'none')
     node.encryption = query.encryption
   if (query.flow) node.flow = query.flow
-  if (query.fm) refuseMasks(query.fm)
+  if (query.fm)
+    refuseMasks(query.fm, network === 'xhttp' && query.alpn === 'h3')
   // mihomo's default is XUDP, which v2fly servers don't speak.
   if (query.packetEncoding === 'packet') node['packet-addr'] = true
 
@@ -124,7 +133,8 @@ function vless(link: string): ClashNode {
     node.tls = true
     if (query.sni) node.servername = query.sni
     const browser = (query.fp ?? '').toLowerCase()
-    node['client-fingerprint'] = browsers.test(browser) ? browser : 'chrome'
+    if (browser !== 'unsafe')
+      node['client-fingerprint'] = browsers.test(browser) ? browser : 'chrome'
     if (query.alpn) node.alpn = query.alpn.split(',')
     if (skipsVerify(query)) node['skip-cert-verify'] = true
     // Xray has these only for TLS; REALITY authenticates the server with its public key.
@@ -163,7 +173,7 @@ function vless(link: string): ClashNode {
   } else if (network === 'h2') {
     node['h2-opts'] = {
       path: query.path || '/',
-      ...(query.host ? { host: query.host.split(',') } : {}),
+      host: (query.host || query.sni || url.hostname).split(','),
     }
   } else if (network === 'xhttp') {
     node['xhttp-opts'] = xhttp(query)
@@ -177,15 +187,16 @@ function vless(link: string): ClashNode {
 
 // Xray's finalmask wraps the whole connection, which mihomo cannot do. The server insists on it,
 // except for the two masks that only reshape what the client sends.
-function refuseMasks(fm: string) {
-  let masks: { type?: string }[]
+function refuseMasks(fm: string, quic: boolean) {
+  let mask: { type: string } | undefined
   try {
     const { tcp = [], udp = [] } = JSON.parse(fm)
-    masks = [...tcp, ...udp]
+    mask = (quic ? udp : tcp).find(
+      ({ type }: { type: string }) => type !== 'fragment' && type !== 'noise',
+    )
   } catch {
     throw new Error('无法解析 finalmask（fm）参数。')
   }
-  const mask = masks.find(({ type }) => type !== 'fragment' && type !== 'noise')
   if (mask) throw new Error(`暂不支持 finalmask 的 ${mask.type} 伪装。`)
 }
 
@@ -205,7 +216,7 @@ function xhttp(query: Record<string, string>) {
   let extra: Record<string, unknown> = {}
   if (query.extra) {
     try {
-      extra = JSON.parse(query.extra)
+      extra = JSON.parse(query.extra) ?? {}
     } catch {
       throw new Error('无法解析 xhttp 的 extra 参数。')
     }
@@ -213,6 +224,8 @@ function xhttp(query: Record<string, string>) {
   // A separate download route is a second outbound; importing only the upload half would not connect.
   if (extra.downloadSettings)
     throw new Error('暂不支持 xhttp 的上下行分离（downloadSettings）。')
+  const given = Object.entries(extra).filter(([, value]) => value !== '')
+  extra = { ...xhttpDefaults(extra), ...Object.fromEntries(given) }
   const mode = query.mode || extra.mode
   const options: Record<string, unknown> = { path: query.path || '/' }
   if (query.host) options.host = query.host
@@ -227,6 +240,26 @@ function xhttp(query: Record<string, string>) {
         .map(([from, to]) => [to, reuse[from]]),
     )
   return options
+}
+
+// Xray fills these in on both sides, so links leave them out. mihomo takes an empty name as it is.
+function xhttpDefaults(extra: Record<string, unknown>) {
+  return {
+    ...(extra.xPaddingObfsMode
+      ? {
+          xPaddingKey: 'x_padding',
+          xPaddingHeader: 'X-Padding',
+          xPaddingPlacement: 'queryInHeader',
+          xPaddingMethod: 'repeat-x',
+        }
+      : {}),
+    ...(extra.uplinkDataPlacement === 'header'
+      ? { uplinkDataKey: 'X-Data' }
+      : {}),
+    ...(extra.uplinkDataPlacement === 'cookie'
+      ? { uplinkDataKey: 'x_data' }
+      : {}),
+  }
 }
 
 const xhttpExtraKeys = [
@@ -264,12 +297,11 @@ const xhttpReuseKeys = [
   ['hKeepAlivePeriod', 'h-keep-alive-period'],
 ]
 
-// Its own keys only fill in for the standard ones: other clients write those behind a base64
-// address too.
-function shadowrocketQuery(query: Record<string, string>) {
+// Shadowrocket has keys of its own, which only fill in for the standard ones.
+function standardKeys(query: Record<string, string>) {
   const result: Record<string, string> = { ...query }
-  if (!query.type) {
-    const { obfs } = query
+  const { obfs } = query
+  if (!query.type && obfs) {
     result.type = obfs === 'websocket' ? 'ws' : obfs === 'none' ? 'tcp' : obfs
     if (obfs === 'http')
       Object.assign(result, { type: 'tcp', headerType: 'http' })
@@ -277,6 +309,7 @@ function shadowrocketQuery(query: Record<string, string>) {
   if (!query.security && isTrue(query.tls))
     result.security = query.pbk ? 'reality' : 'tls'
   result.sni ||= query.peer
+  result.pcs ||= query.hpkp
   if (query.xtls === '2') result.flow ||= 'xtls-rprx-vision'
   if (query.obfsParam) result.host ||= obfsHost(query.obfsParam)
   if (result.type === 'grpc') result.serviceName ||= query.path
@@ -318,13 +351,17 @@ function hysteria2(link: string): ClashNode {
   if (skipsVerify(query)) node['skip-cert-verify'] = true
   if (query.obfs && query.obfs !== 'none') {
     node.obfs = query.obfs
-    if (query['obfs-password']) node['obfs-password'] = query['obfs-password']
+    const obfsPassword = query['obfs-password'] || query.obfsParam
+    if (obfsPassword) node['obfs-password'] = obfsPassword
     if (query.minPacketSize)
       node['obfs-min-packet-size'] = Number(query.minPacketSize)
     if (query.maxPacketSize)
       node['obfs-max-packet-size'] = Number(query.maxPacketSize)
   }
-  Object.assign(node, serverChecks(query, query.pinSHA256))
+  Object.assign(
+    node,
+    serverChecks(query, query.pinSHA256 || query.hpkp || query.fingerprint),
+  )
   if (query.alpn) node.alpn = query.alpn.split(',')
   return node
 }
@@ -334,9 +371,7 @@ function isTrue(value: string | undefined) {
 }
 
 function skipsVerify(query: Record<string, string>) {
-  return ['insecure', 'allowInsecure', 'allow_insecure'].some((key) =>
-    isTrue(query[key]),
-  )
+  return isTrue(query.insecure ?? query.allowInsecure ?? query.allow_insecure)
 }
 
 // Certificate pin, certificate name and ECH, which both protocols share.
@@ -370,11 +405,17 @@ function sha256Hex(value: string): string {
   const hex = value.replace(/[:-]/g, '').toLowerCase()
   if (/^[\da-f]{64}$/.test(hex)) return hex
   if (/^[\w+/-]{43}=?$/.test(value))
-    return Array.from(
-      atob(value.replace(/-/g, '+').replace(/_/g, '/')),
-      (byte) => byte.charCodeAt(0).toString(16).padStart(2, '0'),
+    return Array.from(bytes(value), (byte) =>
+      byte.toString(16).padStart(2, '0'),
     ).join('')
   throw new Error('证书指纹不是有效的 SHA-256 值。')
+}
+
+function bytes(base64: string) {
+  return Uint8Array.from(
+    atob(base64.replace(/-/g, '+').replace(/_/g, '/')),
+    (char) => char.charCodeAt(0),
+  )
 }
 
 // URLSearchParams decodes "+" as a space, which would corrupt base64 values. Only the JSON in
@@ -386,7 +427,7 @@ function parseQuery(raw: string): Record<string, string> {
     const index = part.indexOf('=')
     const key = decode(index < 0 ? part : part.slice(0, index))
     const value = index < 0 ? '' : part.slice(index + 1)
-    result[key] = decode(
+    result[key] ||= decode(
       /^(extra|fm)$/.test(key) ? value.replace(/\+/g, ' ') : value,
     )
   }
