@@ -5,30 +5,40 @@ final class SubscriptionClient: @unchecked Sendable {
     static let maximumBytes = 4 * 1024 * 1024
 
     func fetch(_ value: String) async throws -> String {
+        do { return try await download(value) } catch let error as URLError where error.code == .timedOut {
+            throw OnedayError.message("下载订阅超时，请检查网络或稍后重试。")
+        }
+    }
+
+    private func download(_ value: String) async throws -> String {
         guard let url = URL(string: value), url.scheme?.lowercased() == "https", let host = url.host else {
-            throw OnedayError.message("Please use an HTTPS subscription URL.")
+            throw OnedayError.message("请使用 https:// 开头的订阅链接。")
         }
         let destinations = DestinationGuard(origin: host)
-        let session = URLSession(configuration: .ephemeral, delegate: destinations, delegateQueue: nil)
+        let configuration = URLSessionConfiguration.ephemeral
+        // The request's own timeout restarts with every byte received. This one covers the whole download
+        // and leaves room for 4 MB at 300 kbit/s.
+        configuration.timeoutIntervalForResource = 120
+        let session = URLSession(configuration: configuration, delegate: destinations, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.setValue("ClashMeta/1.19.35 Oneday/0.1", forHTTPHeaderField: "User-Agent")
         request.setValue("application/yaml, text/yaml, text/plain", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
-        if destinations.blockedRedirect { throw OnedayError.message("The subscription redirected to a local, private or non-HTTPS address.") }
+        if destinations.blockedRedirect { throw OnedayError.message("订阅链接跳转到了本地、内网或非 HTTPS 地址，已拒绝。") }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OnedayError.message("The subscription server did not return a successful response.")
+            throw OnedayError.message("订阅服务器没有成功返回内容，请检查链接是否有效。")
         }
-        guard response.expectedContentLength <= Self.maximumBytes else { throw OnedayError.message("Subscription exceeds 4 MB.") }
+        guard response.expectedContentLength <= Self.maximumBytes else { throw OnedayError.message("订阅内容不能超过 4 MB。") }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < Self.maximumBytes else { throw OnedayError.message("Subscription exceeds 4 MB.") }
+            guard data.count < Self.maximumBytes else { throw OnedayError.message("订阅内容不能超过 4 MB。") }
             data.append(byte)
         }
         guard await destinations.connectedOnlyToAllowedAddresses() else {
-            throw OnedayError.message("The subscription redirected to a local or private address.")
+            throw OnedayError.message("订阅链接跳转到了本地或内网地址，已拒绝。")
         }
-        guard let content = String(data: data, encoding: .utf8) else { throw OnedayError.message("The subscription is not UTF-8 text.") }
+        guard let content = String(data: data, encoding: .utf8) else { throw OnedayError.message("订阅内容不是 UTF-8 文本。") }
         return content
     }
 }
