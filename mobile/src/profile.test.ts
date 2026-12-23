@@ -140,6 +140,37 @@ describe('Clash subscription import', () => {
     ])
   })
 
+  it('never sends a node around the one it connects through', () => {
+    const chained = `proxies:
+  - {name: A, type: hysteria2, server: example.com, port: 1, dialer-proxy: DIRECT}
+  - {name: B, type: hysteria2, server: example.com, port: 1}
+`
+    const names = (source: Source) =>
+      orderedNodes(source).map((node) => node.name)
+    expect(names(file('a', chained))).toEqual(['A', 'B'])
+    const named = file(
+      'a',
+      `${chained}  - {name: DIRECT, type: other, server: example.com, port: 1}\n`,
+    )
+    expect(names({ ...named, skipped: ['DIRECT'] })).toEqual(['B'])
+  })
+
+  it('tells a node apart by every node on its way', () => {
+    const key = (port: number) =>
+      groupNodes([
+        file(
+          'a',
+          `proxies:
+  - {name: A, type: hysteria2, server: example.com, port: 1, dialer-proxy: B}
+  - {name: B, type: hysteria2, server: example.com, port: 1, dialer-proxy: C}
+  - {name: C, type: hysteria2, server: example.com, port: ${port}, dialer-proxy: B}
+`,
+        ),
+      ])[0].nodes[0].key
+    expect(key(1)).toBe(key(1))
+    expect(key(1)).not.toBe(key(2))
+  })
+
   it('rejects unsupported containers and invalid selections before native connection', () => {
     expect(() => parseNodes('<html>not a subscription</html>')).toThrow()
     expect(() => parseNodes('proxy-providers: {}')).toThrow()

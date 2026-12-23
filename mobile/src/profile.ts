@@ -26,7 +26,7 @@ export type Profile = {
   selectedNode?: string
 }
 // Names repeat across sources, so `id` is what the selection and the core go by. `key` also covers the
-// node's settings, so a check never describes a node that has replaced the one it tested.
+// settings on the node's way, so a check never describes a node that has replaced the one it tested.
 export type Member = { id: string; key: string; node: ClashNode }
 export type Group = { source: Source; nodes: Member[] }
 
@@ -81,11 +81,21 @@ export function groupNodes(sources: Source[]): Group[] {
       source,
       nodes: nodes.map((node) => {
         const id = nodeId(source.id, node.name)
-        const dialer = nodes.find((other) => other.name === dialerOf(node))
-        return { id, key: `${id} ${JSON.stringify([node, dialer])}`, node }
+        return { id, key: `${id} ${JSON.stringify(path(node, nodes))}`, node }
       }),
     }
   })
+}
+
+// A node and the ones it connects through, in turn.
+function path(node: ClashNode, nodes: ClashNode[]) {
+  const result = [node]
+  for (;;) {
+    const dialer = dialerOf(result[result.length - 1])
+    const next = dialer && nodes.find((other) => other.name === dialer)
+    if (!next || result.includes(next)) return result
+    result.push(next)
+  }
 }
 
 export function nodeId(source: string, name: string) {
@@ -117,22 +127,25 @@ function dialerOf(node: ClashNode) {
   return node['dialer-proxy'] as string | undefined
 }
 
-// A node can connect through another one of its source. If that one is missing, as proxy groups are,
-// the core refuses the whole configuration.
-function connectable(nodes: ClashNode[]): ClashNode[] {
-  const names = new Set(['DIRECT', ...nodes.map((node) => node.name)])
+// A node can connect through another one of its source, or one of the core's own. If that one is missing,
+// as proxy groups are, the core refuses the whole configuration.
+function connectable(nodes: ClashNode[], builtin: string[]): ClashNode[] {
+  const names = new Set([...builtin, ...nodes.map((node) => node.name)])
   const kept = nodes.filter((node) => {
     const dialer = dialerOf(node)
     return !dialer || names.has(dialer)
   })
-  return kept.length === nodes.length ? nodes : connectable(kept)
+  return kept.length === nodes.length ? nodes : connectable(kept, builtin)
 }
 
 // Nodes the saved order doesn't name, such as ones a subscription added, keep their place after it.
 export function orderedNodes(source: Source): ClashNode[] {
   const skipped = new Set(source.skipped)
+  const all = parseNodes(source.yaml)
   const nodes = connectable(
-    parseNodes(source.yaml).filter((node) => !skipped.has(node.name)),
+    all.filter((node) => !skipped.has(node.name)),
+    // In a source with a node of that name, it means the node, also when the core refuses it.
+    all.some((node) => node.name === 'DIRECT') ? [] : ['DIRECT'],
   )
   if (!source.order) return nodes
   const rank = new Map(source.order.map((value, index) => [value, index]))
