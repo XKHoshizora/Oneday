@@ -116,6 +116,7 @@ function vless(link: string): ClashNode {
   if (query.encryption && query.encryption !== 'none')
     node.encryption = query.encryption
   if (query.flow) node.flow = query.flow
+  if (query.fm) refuseMasks(query.fm)
   // mihomo's default is XUDP, which v2fly servers don't speak.
   if (query.packetEncoding === 'packet') node['packet-addr'] = true
 
@@ -172,6 +173,20 @@ function vless(link: string): ClashNode {
     throw new Error(`暂不支持 TCP 的 ${query.headerType} 伪装。`)
   }
   return node
+}
+
+// Xray's finalmask wraps the whole connection, which mihomo cannot do. The server insists on it,
+// except for the two masks that only reshape what the client sends.
+function refuseMasks(fm: string) {
+  let masks: { type?: string }[]
+  try {
+    const { tcp = [], udp = [] } = JSON.parse(fm)
+    masks = [...tcp, ...udp]
+  } catch {
+    throw new Error('无法解析 finalmask（fm）参数。')
+  }
+  const mask = masks.find(({ type }) => type !== 'fragment' && type !== 'noise')
+  if (mask) throw new Error(`暂不支持 finalmask 的 ${mask.type} 伪装。`)
 }
 
 // Over HTTPUpgrade, ?ed= only means not waiting for the reply. mihomo would move the first bytes
@@ -363,7 +378,7 @@ function sha256Hex(value: string): string {
 }
 
 // URLSearchParams decodes "+" as a space, which would corrupt base64 values. Only the JSON in
-// `extra` needs it: panels that form-encode the query write its spaces that way.
+// `extra` and `fm` needs it: panels that form-encode the query write its spaces that way.
 function parseQuery(raw: string): Record<string, string> {
   const result: Record<string, string> = {}
   for (const part of raw.split('&')) {
@@ -371,7 +386,9 @@ function parseQuery(raw: string): Record<string, string> {
     const index = part.indexOf('=')
     const key = decode(index < 0 ? part : part.slice(0, index))
     const value = index < 0 ? '' : part.slice(index + 1)
-    result[key] = decode(key === 'extra' ? value.replace(/\+/g, ' ') : value)
+    result[key] = decode(
+      /^(extra|fm)$/.test(key) ? value.replace(/\+/g, ' ') : value,
+    )
   }
   return result
 }

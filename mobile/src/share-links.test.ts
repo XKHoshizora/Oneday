@@ -197,6 +197,10 @@ describe('share link import', () => {
     [`${plain}?security=tls&pcs=${'ab'.repeat(32)},${'cd'.repeat(32)}`, '指纹'],
     [`${plain}?security=tls&pcs=abcd`, '指纹'],
     [`${plain}?security=tls&vcn=a.test,b.test`, '证书域名'],
+    [
+      `${plain}?fm=${encodeURIComponent('{"tcp":[{"type":"sudoku"}]}')}`,
+      'sudoku',
+    ],
   ])('refuses %s instead of dropping a setting', (link, message) => {
     expect(() => parseShareLinks(link)).toThrow(message)
   })
@@ -272,6 +276,11 @@ describe('share link import', () => {
     // mihomo leaves uTLS out for an unknown name, and REALITY can't connect without it.
     ['security=tls&fp=Firefox', { 'client-fingerprint': 'firefox' }],
     ['security=tls&fp=randomizednoalpn', { 'client-fingerprint': 'chrome' }],
+    // Only changes what the client sends, so the node works without it.
+    [
+      `fm=${encodeURIComponent('{"tcp":[{"type":"fragment"}]}')}`,
+      { network: 'tcp' },
+    ],
     ['packetEncoding=packet', { 'packet-addr': true }],
     ['security=tls&allowInsecure=true', { 'skip-cert-verify': true }],
     [
