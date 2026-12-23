@@ -1,4 +1,10 @@
-import { type ReactNode, useEffect, useEffectEvent, useRef } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from 'react'
 
 import { callNative } from './bridge'
 
@@ -12,18 +18,6 @@ function haptic(kind: 'lift' | 'step' | 'drop') {
   callNative('haptic', { kind }).catch(() => {})
 }
 
-// iOS can take a held touch for its own gesture and never report the end of it, which would
-// leave the row lifted; the next touch on any row puts it back.
-function settle() {
-  for (const list of document.querySelectorAll('.reordering')) {
-    list.classList.remove('reordering')
-    for (const row of list.querySelectorAll<HTMLElement>('.drag-row')) {
-      row.classList.remove('lifting')
-      row.style.transform = ''
-    }
-  }
-}
-
 const holdMs = 380
 const edge = 90
 
@@ -31,6 +25,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{
     timer: number
+    watch: AbortController
     x: number
     y: number
     active: boolean
@@ -101,6 +96,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     dragRef.current = null
     if (!state) return
     window.clearTimeout(state.timer)
+    state.watch.abort()
     cancelAnimationFrame(state.frame)
     if (!state.active) return
     const row = rowRef.current
@@ -109,7 +105,9 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     }
     row?.parentElement?.classList.remove('reordering')
     row?.classList.remove('lifting')
-    if (!row || !commit || state.target === index) return clear()
+    // Places counted before another row left the list no longer name the same rows.
+    const stale = state.rows.some((other) => !other.isConnected)
+    if (!row || !commit || stale || state.target === index) return clear()
     haptic('drop')
     const slot = state.rows[state.target]
     const top =
@@ -166,6 +164,26 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       row.removeEventListener('touchmove', listener, { capture: true })
   }, [])
 
+  // No touchend reaches a row that left the list, and one that changed place would drop by its old one.
+  const abandon = useEffectEvent(() => end(false))
+  useLayoutEffect(() => () => abandon(), [index])
+
+  // iOS can take a held touch for its own gesture and never report the end of it. Leaving the app,
+  // or a new touch that finds no other finger down, shows that it is gone.
+  function watch() {
+    const controller = new AbortController()
+    const options = { capture: true, signal: controller.signal }
+    document.addEventListener('visibilitychange', () => end(false), options)
+    document.addEventListener(
+      'touchstart',
+      (event) => {
+        if (event.touches.length === 1) end(false)
+      },
+      options,
+    )
+    return controller
+  }
+
   return (
     <div
       ref={rowRef}
@@ -173,10 +191,10 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       onTouchStart={(event) => {
         const touch = event.touches[0]
         suppressClickRef.current = false
-        settle()
         if (event.touches.length !== 1) return end(false)
         dragRef.current = {
           timer: window.setTimeout(begin, holdMs),
+          watch: watch(),
           x: touch.clientX,
           y: touch.clientY,
           active: false,
