@@ -13,9 +13,9 @@ The initial Oneday history is merged with the upstream stable history. The mobil
 ## Apple mihomo SDK
 
 - Project: https://github.com/ProjectClash/Clash
-- SDK release: v1.19.34-clash.3, based on mihomo v1.19.34.
-- SDK archive SHA-256: `0d0b5425da5fc2a079c79f0ceef83e40a52062d12acee444b9f7a2c009df00e7`.
-- Source and dependency manifest: https://github.com/ProjectClash/Clash/releases/download/v1.19.34-clash.3/SOURCES.json
+- SDK release: v1.19.35-clash.2, based on mihomo v1.19.35.
+- SDK archive SHA-256: `c8d615636cef555168117185d16f7dbd0771a048d033db26555117b5a311dc61`.
+- Source and dependency manifest: https://github.com/ProjectClash/Clash/releases/download/v1.19.35-clash.2/SOURCES.json
 - SDK license: GPL-3.0. Component notices are bundled with the application.
 
 This SDK supplies the embedded proxy engine. Oneday does not use the ProjectClash application interface or configuration-management implementation.
