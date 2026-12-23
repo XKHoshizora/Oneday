@@ -15,6 +15,8 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
     private var lastStatus = NEVPNStatus.invalid
     private var routingData: String?
     private var loading: Task<Void, Never>?
+    // The last of the calls that change the saved files or the tunnel. They run in order, also those of a page that has gone.
+    private var lastChange: Task<Void, Never>?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -83,6 +85,9 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
 
     // iOS reclaims the web content process of backgrounded apps, which leaves an empty page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // What the old page was saving goes on, and the new one must not read files that it still replaces or puts back.
+        let earlier = loading
+        loading = Task { await earlier?.value; await lastChange?.value }
         webView.reload()
     }
 
@@ -95,6 +100,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
         switch method {
         case "getState":
             // Until the saved VPN configuration loads, the status would read as disconnected.
+            // Only a new page waits here; the status poll is answered while a change is still being applied.
             await loading?.value
             var result: [String: Any] = ["status": tunnel.status, "tunnelAvailable": tunnel.isSupported]
             // A file that is not JSON is dropped: the page saves nothing before it has loaded, so it could never be replaced.
@@ -108,34 +114,29 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             guard let url = args["url"] as? String else { throw OnedayError.message("Missing subscription URL.") }
             return ["content": try await subscriptions.fetch(url)]
         case "saveProfile":
-            guard tunnel.canChangeProfile, let profile = args["profile"] as? [String: Any], let sources = profile["sources"] as? [[String: Any]],
+            guard let profile = args["profile"] as? [String: Any], let sources = profile["sources"] as? [[String: Any]],
                   !sources.isEmpty, sources.allSatisfy({ ($0["yaml"] as? String)?.isEmpty == false }) else {
-                throw OnedayError.message("请先断开连接，再修改节点。")
+                throw OnedayError.message("Invalid saved nodes.")
             }
             let data = try JSONSerialization.data(withJSONObject: profile)
             // Each source is capped when imported; this bounds several of them together.
             guard data.count <= SubscriptionClient.maximumBytes * 2 else { throw OnedayError.message("保存的节点超过 8 MB。") }
-            try await save(data, to: "profile.json", args)
-            return true
+            return try await save(data, to: "profile.json", args, whileRunning: false)
         case "saveRouting":
             guard let routing = args["routing"] as? [String: Any], let rules = routing["rules"] as? [[String: Any]], rules.count <= 300 else {
                 throw OnedayError.message("Invalid routing rules.")
             }
             let data = try JSONSerialization.data(withJSONObject: routing)
             guard data.count <= 256 * 1024 else { throw OnedayError.message("Routing rules would exceed 256 KB.") }
-            try await save(data, to: "routing.json", args)
-            return true
+            return try await save(data, to: "routing.json", args, whileRunning: true)
         case "applyConfiguration":
-            try await tunnel.apply(configuration: Self.configuration(args))
-            return true
+            let configuration = try Self.configuration(args)
+            return try await change { [tunnel] in try await tunnel.save(configuration: configuration, whileRunning: true) }
         case "connect":
-            try await tunnel.connect(configuration: Self.configuration(args))
-            return true
+            let configuration = try Self.configuration(args)
+            return try await change { [tunnel] in try await tunnel.connect(configuration: configuration) }
         case "deleteProfile":
-            guard tunnel.canChangeProfile else { throw OnedayError.message("Disconnect before deleting nodes.") }
-            try OnedayStore.remove("profile.json")
-            try OnedayStore.remove("runtime.yaml")
-            return true
+            return try await change { [tunnel] in try await tunnel.save(nil, to: "profile.json", configuration: nil, whileRunning: false) }
         case "checkNodes":
             let configuration = try Self.configuration(args)
             guard let error = try await nodeTester.check(configuration) else { return [String: Any]() }
@@ -177,17 +178,18 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
         }
     }
 
-    /// The saved files and the tunnel's runtime.yaml describe one state, so a file whose configuration
-    /// can't be applied is put back. Without a configuration there is no node left for the tunnel to start.
-    private func save(_ data: Data, to file: String, _ args: [String: Any]) async throws {
-        let previous = try OnedayStore.read(file)
-        try OnedayStore.write(data, to: file)
-        do {
-            if args["configuration"] == nil { try OnedayStore.remove("runtime.yaml") } else { try await tunnel.apply(configuration: Self.configuration(args)) }
-        } catch {
-            if let previous { try? OnedayStore.write(previous, to: file) } else { try? OnedayStore.remove(file) }
-            throw error
-        }
+    /// Without a configuration there is no node left for the tunnel to start.
+    private func save(_ data: Data, to file: String, _ args: [String: Any], whileRunning: Bool) async throws -> Bool {
+        let configuration = args["configuration"] == nil ? nil : try Self.configuration(args)
+        return try await change { [tunnel] in try await tunnel.save(data, to: file, configuration: configuration, whileRunning: whileRunning) }
+    }
+
+    private func change(_ body: @escaping () async throws -> Void) async throws -> Bool {
+        let earlier = lastChange
+        let task = Task { await earlier?.value; try await body() }
+        lastChange = Task { _ = await task.result }
+        try await task.value
+        return true
     }
 
     private static func configuration(_ args: [String: Any]) throws -> String {
