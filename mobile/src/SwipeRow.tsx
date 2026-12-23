@@ -10,6 +10,8 @@ import {
 
 type SwipeRowProps = {
   label: string
+  // What is deleted, for a screen reader, which meets the button before the row.
+  name: string
   // A locked row still opens, but deleting reports why instead of collapsing the row.
   locked: boolean
   // The row stays collapsed until this settles, then shows again if it is still listed.
@@ -17,7 +19,13 @@ type SwipeRowProps = {
   children: ReactNode
 }
 
-export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
+export function SwipeRow({
+  label,
+  name,
+  locked,
+  onDelete,
+  children,
+}: SwipeRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const deleteRef = useRef<HTMLButtonElement>(null)
@@ -129,6 +137,7 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
       <button
         ref={deleteRef}
         className="swipe-delete"
+        aria-label={`${label} ${name}`}
         tabIndex={offset ? 0 : -1}
         onClick={remove}
       >

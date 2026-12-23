@@ -79,6 +79,8 @@ private final class DestinationGuard: NSObject, URLSessionTaskDelegate, @uncheck
         guard let metrics = await collectedMetrics() else { return false }
         return metrics.transactionMetrics.allSatisfy { transaction in
             guard let host = transaction.request.url?.host?.lowercased(), host != origin else { return true }
+            // The address is then the proxy's, which is often on the local network.
+            if transaction.isProxyConnection { return true }
             guard let address = transaction.remoteAddress else { return false }
             return PublicAddress.isPublic(address)
         }
@@ -154,7 +156,8 @@ private enum PublicAddress {
         switch (b[0], b[1], b[2]) {
         case (0, _, _), (10, _, _), (127, _, _), (169, 254, _), (192, 168, _), (192, 0, 0), (192, 0, 2),
              (198, 51, 100), (203, 0, 113): return false
-        case (100, 64...127, _), (172, 16...31, _), (198, 18...19, _): return false
+        // Not 198.18.0.0/15: other VPN apps answer lookups with stand-in addresses from it, and no local device uses it.
+        case (100, 64...127, _), (172, 16...31, _): return false
         default: return b[0] < 224
         }
     }

@@ -42,3 +42,11 @@
 - Keep the certificate checks that a node link asks for.
 - Say why a pasted link cannot be used, and import the others.
 - Fix garbled node names that contain a percent sign.
+- Fix subscriptions being refused because a password is marked as text or a node's name is a number.
+- Fix nodes that could not connect because their long numeric password was rounded.
+- Fix subscription links with a redirect being refused behind a Wi-Fi proxy or another VPN app.
+- Look up sites that an exception sends through the node only through the node.
+- Show why adding nodes failed in the sheet where it was started.
+- Fix error messages that ran off the screen or covered the node list.
+- Fix a held node blinking instead of lifting off the list.
+- Tell VoiceOver which node is selected and what each delete button deletes, and keep it inside an open sheet.

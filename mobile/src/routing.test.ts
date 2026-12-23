@@ -102,6 +102,22 @@ describe('split routing', () => {
     expect(config.rules.join('\n')).not.toContain('disabled.example')
   })
 
+  it('looks up domains sent through the node there, also when they are on the China list', () => {
+    const { dns } = runtime([
+      rule('suffix', 'aliyun.com', 'proxy'),
+      rule('domain', 'www.example.cn', 'proxy'),
+      rule('suffix', 'direct.example', 'direct'),
+      rule('suffix', 'disabled.example', 'proxy', false),
+    ])
+    const policy = dns['nameserver-policy'] as Record<string, string[]>
+    expect(Object.keys(policy)).toEqual([
+      '+.aliyun.com',
+      'www.example.cn',
+      'rule-set:cn-domain',
+    ])
+    expect(policy['+.aliyun.com']).toEqual(dns.nameserver)
+  })
+
   it('falls back to the node, never to direct, when the China lists are unavailable', () => {
     const config = runtime([rule('suffix', 'example.cn', 'direct')], false)
     expect(config).not.toHaveProperty('rule-providers')

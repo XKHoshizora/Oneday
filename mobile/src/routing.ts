@@ -232,3 +232,13 @@ export function ruleLines(rules: CustomRule[], proxy: string) {
       return `${rule.value.includes(':') ? 'IP-CIDR6' : 'IP-CIDR'},${rule.value},${target}`
     })
 }
+
+// Domains that exceptions send through the node, in the form the core's DNS settings use.
+export function proxiedDomains(rules: CustomRule[]) {
+  return rules
+    .filter(
+      ({ enabled, action, kind }) =>
+        enabled && action === 'proxy' && kind !== 'ip',
+    )
+    .map(({ kind, value }) => (kind === 'suffix' ? `+.${value}` : value))
+}

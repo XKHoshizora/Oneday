@@ -23,8 +23,8 @@ import {
   probeConfig,
   type Source,
 } from './profile'
-import type { CustomRule } from './routing'
 import { Rules } from './Rules'
+import { Sheet } from './Sheet'
 import { createStore, editSource, type Saved, withoutNode } from './store'
 import { SwipeRow } from './SwipeRow'
 import { Verse } from './Verse'
@@ -60,7 +60,6 @@ function protocolLabel(node: ClashNode) {
 
 const store = createStore(callNative)
 const noGroups: Group[] = []
-const noRules: CustomRule[] = []
 // Results show after each batch, and the app takes at most 500 nodes in one.
 const testBatch = 40
 
@@ -168,6 +167,7 @@ export function App() {
     return () => {
       active = false
       window.clearInterval(timer)
+      setTraffic({ up: 0, down: 0 })
     }
   }, [connected])
 
@@ -364,8 +364,12 @@ export function App() {
   function imported(skipped: string[]) {
     setURL('')
     setAdding(false)
+    setClearing(false)
     setImports((count) => count + 1)
-    if (skipped.length > 0) setError(`已跳过无法使用的 ${skipped.join('、')}。`)
+    if (skipped.length === 0) return
+    const named = skipped.slice(0, 3).join('、')
+    const more = skipped.length > 3 ? ` 等 ${skipped.length} 个节点` : ''
+    setError(`已跳过无法使用的 ${named}${more}。`)
   }
 
   async function importInput(input: string) {
@@ -419,9 +423,15 @@ export function App() {
     )
   }
 
-  // Each page carries the banner so an error is seen on the page that raised it.
+  function openAdding(open: boolean) {
+    setError('')
+    setAdding(open)
+  }
+
+  // Each page carries the banner so an error is seen on the page that raised it. The sheet for
+  // adding nodes covers the banner and shows the error itself.
   function banner(index: number) {
-    const shown = error || state.lastError
+    const shown = (!adding && error) || state.lastError
     return (
       shown && (
         <div
@@ -551,13 +561,15 @@ export function App() {
                       {formatRate(traffic.up)}
                     </span>
                   </p>
-                  <p className="route-label">
-                    {saved?.routingData ? '智能分流' : '全部代理'} ·{' '}
-                    {selected?.node.name}
-                    {state.connectedAt
-                      ? ` · ${formatDuration(now - state.connectedAt)}`
-                      : ''}
-                  </p>
+                  {saved && (
+                    <p className="route-label">
+                      {saved.routingData ? '智能分流' : '全部代理'} ·{' '}
+                      {selected?.node.name}
+                      {state.connectedAt
+                        ? ` · ${formatDuration(now - state.connectedAt)}`
+                        : ''}
+                    </p>
+                  )}
                 </>
               )}
               {checkLine()}
@@ -595,7 +607,7 @@ export function App() {
                       className="add-button"
                       aria-label="添加节点"
                       disabled={locked}
-                      onClick={() => setAdding(true)}
+                      onClick={() => openAdding(true)}
                     >
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M12 5v14M5 12h14" />
@@ -609,6 +621,7 @@ export function App() {
                       label={
                         source.kind === 'subscription' ? '删除订阅' : '全部删除'
                       }
+                      name={source.name}
                       locked={connected || transition}
                       onDelete={() =>
                         remove(editSource(source.id, () => undefined))
@@ -644,6 +657,7 @@ export function App() {
                         <button
                           className={`node ${selected?.id === id ? 'selected' : ''}`}
                           style={{ '--i': Math.min(index, 8) } as CSSProperties}
+                          aria-pressed={selected?.id === id}
                           disabled={locked}
                           onClick={() => {
                             void edit((current) =>
@@ -654,7 +668,7 @@ export function App() {
                             if (!checks[key]?.running) void testNodes([id])
                           }}
                         >
-                          <span className="node-symbol">
+                          <span className="node-symbol" aria-hidden="true">
                             {node.type === 'hysteria2' ? '≈' : '↗'}
                           </span>
                           <span className="node-info">
@@ -682,6 +696,7 @@ export function App() {
                           {source.kind === 'standalone' ? (
                             <SwipeRow
                               label="删除"
+                              name={node.name}
                               locked={connected || transition}
                               onDelete={() =>
                                 remove(
@@ -745,19 +760,28 @@ export function App() {
         </section>
         <section className="page" aria-label={pages[1]}>
           <div className="page-body">
-            <Rules
-              rules={saved?.rules ?? noRules}
-              routingData={saved?.routingData}
-              onSave={(change) =>
-                store.change((current) => ({
-                  ...current,
-                  rules: change(current.rules),
-                }))
-              }
-              onError={setError}
-              locked={busy || transition || !saved}
-              banner={banner(1)}
-            />
+            {saved ? (
+              <Rules
+                rules={saved.rules}
+                routingData={saved.routingData}
+                onSave={(change) =>
+                  store.change((current) => ({
+                    ...current,
+                    rules: change(current.rules),
+                  }))
+                }
+                onError={setError}
+                locked={busy || transition}
+                banner={banner(1)}
+              />
+            ) : (
+              <>
+                <header>
+                  <h2 className="page-title">{pages[1]}</h2>
+                </header>
+                {banner(1)}
+              </>
+            )}
           </div>
         </section>
       </main>
@@ -791,19 +815,15 @@ export function App() {
       />
 
       {adding && (
-        <div
-          className="sheet-layer"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setAdding(false)
-          }}
-        >
-          <section className="sheet" role="dialog" aria-label="添加节点">
-            <span className="sheet-handle" aria-hidden="true" />
-            <h2>添加节点</h2>
-            <p className="muted">订阅会单独成组，节点链接加入「独立节点」。</p>
-            {addForm()}
-          </section>
-        </div>
+        <Sheet label="添加节点" onClose={() => openAdding(false)}>
+          <p className="muted">订阅会单独成组，节点链接加入「独立节点」。</p>
+          {addForm()}
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </Sheet>
       )}
     </>
   )
