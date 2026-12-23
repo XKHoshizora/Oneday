@@ -168,9 +168,14 @@ describe('share link import', () => {
       JSON.stringify({
         xPaddingBytes: '100-1000',
         noGRPCHeader: true,
+        headers: { 'User-Agent': 'Test Agent' },
+        sessionIDPlacement: 'header',
+        sessionKey: 'X-Session',
+        uplinkHTTPMethod: 'PUT',
         xmux: { maxConcurrency: '16-32', hKeepAlivePeriod: 30 },
       }),
-    )
+      // Marzban and 3x-ui form-encode the query, so spaces arrive as "+".
+    ).replaceAll('%20', '+')
     const link = reality
       .replace('flow=xtls-rprx-vision&', '')
       .replace(
@@ -184,6 +189,10 @@ describe('share link import', () => {
         host: 'cdn.example.org',
         'x-padding-bytes': '100-1000',
         'no-grpc-header': true,
+        headers: { 'User-Agent': 'Test Agent' },
+        'session-placement': 'header',
+        'session-key': 'X-Session',
+        'uplink-http-method': 'PUT',
         'reuse-settings': {
           'max-concurrency': '16-32',
           'h-keep-alive-period': 30,

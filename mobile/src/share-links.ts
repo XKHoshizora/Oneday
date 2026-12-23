@@ -175,6 +175,25 @@ const xhttpExtraKeys = [
   ['xPaddingBytes', 'x-padding-bytes'],
   ['scMaxEachPostBytes', 'sc-max-each-post-bytes'],
   ['scMinPostsIntervalMs', 'sc-min-posts-interval-ms'],
+  // The server insists on the settings below, so a node without them never connects.
+  ['xPaddingObfsMode', 'x-padding-obfs-mode'],
+  ['xPaddingKey', 'x-padding-key'],
+  ['xPaddingHeader', 'x-padding-header'],
+  ['xPaddingPlacement', 'x-padding-placement'],
+  ['xPaddingMethod', 'x-padding-method'],
+  ['uplinkHTTPMethod', 'uplink-http-method'],
+  // Xray renamed session* to sessionID*; the newer name wins.
+  ['sessionPlacement', 'session-placement'],
+  ['sessionIDPlacement', 'session-placement'],
+  ['sessionKey', 'session-key'],
+  ['sessionIDKey', 'session-key'],
+  ['sessionIDTable', 'session-table'],
+  ['sessionIDLength', 'session-length'],
+  ['seqPlacement', 'seq-placement'],
+  ['seqKey', 'seq-key'],
+  ['uplinkDataPlacement', 'uplink-data-placement'],
+  ['uplinkDataKey', 'uplink-data-key'],
+  ['uplinkChunkSize', 'uplink-chunk-size'],
 ]
 const xhttpReuseKeys = [
   ['maxConcurrency', 'max-concurrency'],
@@ -232,14 +251,16 @@ function hysteria2(link: string): ClashNode {
   return node
 }
 
-// URLSearchParams decodes "+" as a space, which would corrupt base64 values.
+// URLSearchParams decodes "+" as a space, which would corrupt base64 values. Only the JSON in
+// `extra` needs it: panels that form-encode the query write its spaces that way.
 function parseQuery(raw: string): Record<string, string> {
   const result: Record<string, string> = {}
   for (const part of raw.split('&')) {
     if (!part) continue
     const index = part.indexOf('=')
     const key = decode(index < 0 ? part : part.slice(0, index))
-    result[key] = decode(index < 0 ? '' : part.slice(index + 1))
+    const value = index < 0 ? '' : part.slice(index + 1)
+    result[key] = decode(key === 'extra' ? value.replace(/\+/g, ' ') : value)
   }
   return result
 }
