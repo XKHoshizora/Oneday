@@ -135,6 +135,15 @@ describe('share link import', () => {
     ])
   })
 
+  it.each([['insecure=true', { 'skip-cert-verify': true }]])(
+    'maps hysteria2 %s',
+    (query, expected) => {
+      expect(
+        parseShareLinks(`hy2://fixture@node.example.net?${query}`).nodes[0],
+      ).toMatchObject(expected)
+    },
+  )
+
   it('splits pasted links, keeps spaced names and skips schemes it cannot map', () => {
     const { nodes, skipped } = parseShareLinks(
       `${reality}${reality} vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9 hy2://fixture@example.net:443#Tokyo Hy2 `,
@@ -206,6 +215,7 @@ describe('share link import', () => {
     // mihomo leaves uTLS out for an unknown name, and REALITY can't connect without it.
     ['security=tls&fp=Firefox', { 'client-fingerprint': 'firefox' }],
     ['security=tls&fp=randomizednoalpn', { 'client-fingerprint': 'chrome' }],
+    ['security=tls&allowInsecure=true', { 'skip-cert-verify': true }],
   ])('maps vless %s', (query, expected) => {
     expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
       expected,

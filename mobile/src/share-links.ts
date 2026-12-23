@@ -116,8 +116,7 @@ function vless(link: string): ClashNode {
     const browser = (query.fp ?? '').toLowerCase()
     node['client-fingerprint'] = browsers.test(browser) ? browser : 'chrome'
     if (query.alpn) node.alpn = query.alpn.split(',')
-    if (query.allowInsecure === '1' || query.insecure === '1')
-      node['skip-cert-verify'] = true
+    if (skipsVerify(query)) node['skip-cert-verify'] = true
   } else if (security !== 'none') {
     throw new Error(`暂不支持 ${security} 安全类型。`)
   }
@@ -242,8 +241,7 @@ function shadowrocketQuery(query: Record<string, string>) {
   const result: Record<string, string> = { ...query, type: network }
   if (network === 'http')
     Object.assign(result, { type: 'tcp', headerType: 'http' })
-  if (/^(1|true)$/i.test(query.tls ?? ''))
-    result.security = query.pbk ? 'reality' : 'tls'
+  if (isTrue(query.tls)) result.security = query.pbk ? 'reality' : 'tls'
   if (query.peer) result.sni = query.peer
   if (query.xtls === '2') result.flow = 'xtls-rprx-vision'
   if (query.obfsParam) result.host = query.obfsParam
@@ -274,7 +272,7 @@ function hysteria2(link: string): ClashNode {
   if (ports) node.ports = ports
   // Shadowrocket names the SNI "peer".
   if (query.sni || query.peer) node.sni = query.sni || query.peer
-  if (query.insecure === '1') node['skip-cert-verify'] = true
+  if (skipsVerify(query)) node['skip-cert-verify'] = true
   if (query.obfs && query.obfs !== 'none') {
     node.obfs = query.obfs
     if (query['obfs-password']) node['obfs-password'] = query['obfs-password']
@@ -283,6 +281,16 @@ function hysteria2(link: string): ClashNode {
     node.fingerprint = query.pinSHA256.replace(/:/g, '').toLowerCase()
   if (query.alpn) node.alpn = query.alpn.split(',')
   return node
+}
+
+function isTrue(value: string | undefined) {
+  return /^(1|true)$/i.test(value ?? '')
+}
+
+function skipsVerify(query: Record<string, string>) {
+  return ['insecure', 'allowInsecure', 'allow_insecure'].some((key) =>
+    isTrue(query[key]),
+  )
 }
 
 // URLSearchParams decodes "+" as a space, which would corrupt base64 values. Only the JSON in
