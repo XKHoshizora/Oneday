@@ -23,7 +23,8 @@ enum OnedayStore {
     static func read(_ file: String) throws -> Data? {
         let url = try directory.appendingPathComponent(file)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try Data(contentsOf: url)
+        // Mapped, as the extension reads runtime.yaml with every poll and has little memory.
+        return try Data(contentsOf: url, options: .mappedIfSafe)
     }
 
     static func write(_ data: Data, to file: String) throws {

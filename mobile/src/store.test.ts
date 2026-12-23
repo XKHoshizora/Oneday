@@ -252,16 +252,6 @@ describe('saved state', () => {
     expect(app.runtime()['proxy-groups'][0].proxies).toEqual(['a:A'])
   })
 
-  it('checks what the tunnel runs again after an edit it did not confirm', async () => {
-    const { store, fail, files, runtime } = await opened(['a', yaml(node('A'))])
-    await store.apply('connected')
-    fail.add('saveRouting')
-    await expect(store.change(excluded)).rejects.toThrow()
-    files.runtime = undefined
-    await store.apply('connected')
-    expect(runtime()['proxy-groups'][0].proxies).toEqual(['a:A'])
-  })
-
   it('removes a tunnel configuration left behind when no saved node can be used', async () => {
     const { store, files } = await opened([
       'a',

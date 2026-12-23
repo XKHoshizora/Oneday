@@ -68,7 +68,7 @@ export function createStore(native: typeof callNative) {
 
   // An update can change what is generated from the same saved state, and older versions could leave a file
   // that names a deleted node. A tunnel that is starting or stopping can't take it, so each status it
-  // settles in is another chance. After a failed edit the tunnel may run either configuration.
+  // settles in is another chance.
   async function apply(status: string): Promise<void> {
     if (applied || status === tried) return
     tried = status
@@ -107,8 +107,6 @@ export function createStore(native: typeof callNative) {
         applied = true
       } catch (failure) {
         set(before)
-        applied = false
-        tried = undefined
         throw failure
       }
     })

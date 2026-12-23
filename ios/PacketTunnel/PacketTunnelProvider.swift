@@ -18,8 +18,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     // when both read through the same reader.
     private lazy var packetReads = SharedPacketFlowReads(packetFlow)
     private var appliedSettings: Data?
-    // Of the runtime.yaml the core runs, which is not always the one in the file.
+    // Of the runtime.yaml the core runs, and of the last one it refused.
     private var configuration: SHA256.Digest?
+    private var refused: SHA256.Digest?
     // Guarded by pathLock; `running` lets the path handler read the tunnel state off coreQueue.
     private var running = false
     private var checkedInterface: UInt32 = 0
@@ -102,6 +103,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                     completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                     return
                 }
+                follow()
                 guard service != nil else { completionHandler?(nil); return }
                 var reply = (try? JSONSerialization.jsonObject(with: Data(ClashTrafficJSON().utf8))) as? [String: Any] ?? [:]
                 checksLock.lock(); reply["checks"] = checks; reply["session"] = session; checksLock.unlock()
@@ -114,17 +116,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": true]))
             } catch {
                 completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": false, "error": error.localizedDescription]))
-                // Replacing the core failed; without one the tunnel must not go on looking connected.
-                if hadCore, service == nil {
-                    OnedayStore.writeError(error)
-                    cancelTunnelWithError(error)
-                }
+                if hadCore, service == nil { end(with: error) }
             }
         }
     }
 
-    /// Brings the core to the configuration in runtime.yaml. The app also asks when it can't know which one the core runs,
-    /// such as after a request that got no answer or that the app did not live to see answered.
+    /// Without a core the tunnel must not go on looking connected.
+    private func end(with error: Error) {
+        OnedayStore.writeError(error)
+        cancelTunnelWithError(error)
+    }
+
+    /// The core runs what runtime.yaml says, also when no request to reload came through: the app can end before it asks, or
+    /// change the file while the tunnel starts.
+    private func follow() {
+        guard service != nil, let data = try? OnedayStore.read("runtime.yaml") else { return }
+        let saved = SHA256.hash(data: data)
+        guard saved != configuration, saved != refused else { return }
+        do { try reload() } catch { if service == nil { end(with: error) } }
+    }
+
+    /// Brings the core to the configuration in runtime.yaml.
     private func reload() throws {
         guard let service, let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
             throw OnedayError.message("VPN 未在运行。")
@@ -137,6 +149,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             // Connections opened under the previous rules would otherwise keep their old route.
             ClashCloseAllConnections()
         case ClashCoreOutcomeConfig:
+            refused = requested
             throw OnedayError.message(outcome?.message ?? "")
         default:
             // Mostly memory: the core builds the new configuration beside the running one and refuses without room for both.
