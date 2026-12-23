@@ -84,11 +84,13 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
 
   // A drag, or a tap that only closes an open row, must not select what is underneath.
   function guard(event: MouseEvent<HTMLDivElement>) {
-    if (!draggedRef.current && offset === 0) return
+    // One without a count comes from a keyboard, not from the finger that dragged.
+    const dragged = draggedRef.current && event.detail > 0
+    draggedRef.current = false
+    if (!dragged && offset === 0) return
     event.preventDefault()
     event.stopPropagation()
-    if (!draggedRef.current) setOffset(0)
-    draggedRef.current = false
+    if (!dragged) setOffset(0)
   }
 
   function remove() {

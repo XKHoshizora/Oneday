@@ -18,6 +18,13 @@ function haptic(kind: 'lift' | 'step' | 'drop') {
   callNative('haptic', { kind }).catch(() => {})
 }
 
+function siblings(row: HTMLElement) {
+  return [...(row.parentElement?.children ?? [])].filter(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && child.classList.contains('drag-row'),
+  )
+}
+
 const holdMs = 380
 const edge = 90
 
@@ -76,10 +83,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     const state = dragRef.current
     const row = rowRef.current
     if (!state || !row?.parentElement) return
-    state.rows = [...row.parentElement.children].filter(
-      (child): child is HTMLElement =>
-        child instanceof HTMLElement && child.classList.contains('drag-row'),
-    )
+    state.rows = siblings(row)
     if (state.rows.length < 2) return
     state.tops = state.rows.map((other) => other.offsetTop)
     state.scroller = row.closest<HTMLElement>('.page')
@@ -106,9 +110,14 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     }
     row?.parentElement?.classList.remove('reordering')
     row?.classList.remove('lifting')
-    // Places counted before another row left the list no longer name the same rows.
-    const stale = state.rows.some((other) => !other.isConnected)
-    if (!row || !commit || stale || state.target === index) return clear()
+    if (!row || !commit || state.target === index) return clear()
+    // Places counted before another row left or joined the list no longer name the same rows.
+    const now = siblings(row)
+    if (
+      now.length !== state.rows.length ||
+      now.some((other, at) => other !== state.rows[at])
+    )
+      return clear()
     haptic('drop')
     const slot = state.rows[state.target]
     const top =
@@ -215,7 +224,8 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
       onTouchCancel={() => end(false)}
       onContextMenu={(event) => event.preventDefault()}
       onClickCapture={(event) => {
-        if (!suppressClickRef.current) return
+        // A drag can end without a click to suppress, and one without a count comes from a keyboard.
+        if (!suppressClickRef.current || !event.detail) return
         suppressClickRef.current = false
         event.preventDefault()
         event.stopPropagation()

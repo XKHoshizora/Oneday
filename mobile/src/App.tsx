@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -99,7 +100,8 @@ export function App() {
   const [toggling, setToggling] = useState(false)
   const [error, setError] = useState('')
   // Bumped on each import so the node list replays its entrance.
-  const [revision, setRevision] = useState(0)
+  const [imports, setImports] = useState(0)
+  const listRef = useRef<HTMLElement>(null)
   const [adding, setAdding] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [traffic, setTraffic] = useState({ up: 0, down: 0 })
@@ -188,6 +190,15 @@ export function App() {
       document.removeEventListener('visibilitychange', visible)
     }
   }, [])
+
+  // Plays the entrance of the list again. The rows stay mounted, as one can be collapsing or held.
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!imports || !list) return
+    list.classList.remove('fresh')
+    void list.offsetWidth
+    list.classList.add('fresh')
+  }, [imports])
 
   // WebKit keeps the old offset when the width changes, such as on rotation, instead of snapping again.
   useEffect(() => {
@@ -324,7 +335,7 @@ export function App() {
   function imported(skipped: string[]) {
     setURL('')
     setAdding(false)
-    setRevision((value) => value + 1)
+    setImports((count) => count + 1)
     if (skipped.length > 0) setError(`已跳过无法使用的 ${skipped.join('、')}。`)
   }
 
@@ -520,10 +531,7 @@ export function App() {
                 {!adding && addForm()}
               </section>
             ) : (
-              <section
-                key={revision}
-                className={revision ? 'card nodes fresh' : 'card nodes'}
-              >
+              <section ref={listRef} className="card nodes">
                 <div className="section-title">
                   <h2>选择节点</h2>
                   <span className="section-actions">
