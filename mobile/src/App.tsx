@@ -1,26 +1,31 @@
-import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import { callNative, type AppState } from './bridge'
 import { DragRow } from './DragRow'
-import { classifyFailure, type NodeResult, stages } from './node-check'
+import {
+  classifyFailure,
+  liveResults,
+  type NodeResult,
+  stages,
+} from './node-check'
 import { Power } from './Power'
 import {
   type ClashNode,
   type Group,
-  groupNodes,
   moveNode,
-  nodesToYaml,
-  normalizeProfile,
-  orderedNodes,
-  type Profile,
   probeConfig,
-  runtimeConfig,
   type Source,
-  standaloneName,
 } from './profile'
-import { type CustomRule, normalizeRouting, type Routing } from './routing'
+import type { CustomRule } from './routing'
 import { Rules } from './Rules'
-import { mergeLinks, parseShareLinks } from './share-links'
+import { createStore, editSource, type Saved, withoutNode } from './store'
 import { SwipeRow } from './SwipeRow'
 import { Verse } from './Verse'
 
@@ -53,6 +58,15 @@ function protocolLabel(node: ClashNode) {
     : node.type.toUpperCase()
 }
 
+const store = createStore(callNative)
+const noGroups: Group[] = []
+const noRules: CustomRule[] = []
+// Results show after each batch, and the app takes at most 500 nodes in one.
+const testBatch = 40
+
+const message = (failure: unknown) =>
+  failure instanceof Error ? failure.message : String(failure)
+
 const pages = ['连接与节点', '分流']
 
 const motion = (): ScrollBehavior =>
@@ -71,28 +85,42 @@ function nodeLabel(result: NodeResult | undefined, type: string) {
   )
 }
 
+// The core reports by node id.
+function byKey(
+  groups: Group[],
+  results: Record<string, NodeResult> = {},
+  session?: string,
+) {
+  return Object.fromEntries(
+    groups.flatMap(({ nodes }) =>
+      nodes.flatMap(({ id, key }) =>
+        results[id] ? [[key, { ...results[id], session }]] : [],
+      ),
+    ),
+  ) as Record<string, NodeResult>
+}
+
 function groupTitle(source: Source) {
   return source.kind === 'subscription' ? `订阅 · ${source.name}` : source.name
 }
 
 export function App() {
   const [state, setState] = useState<AppState>({ status: 'disconnected' })
-  const [profile, setProfile] = useState<Profile>()
-  const [routing, setRouting] = useState<Routing>({ rules: [] })
-  const [routingData, setRoutingData] = useState<string>()
-  const [groups, setGroups] = useState<Group[]>([])
-  const [selected, setSelected] = useState('')
+  const saved = useSyncExternalStore(store.subscribe, store.get)
   const [url, setURL] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState(0)
   // Only connect and disconnect spin the power button; imports also set busy.
   const [toggling, setToggling] = useState(false)
   const [error, setError] = useState('')
   // Bumped on each import so the node list replays its entrance.
-  const [revision, setRevision] = useState(0)
+  const [imports, setImports] = useState(0)
+  const listRef = useRef<HTMLElement>(null)
   const [adding, setAdding] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [traffic, setTraffic] = useState({ up: 0, down: 0 })
-  const [checks, setChecks] = useState<Record<string, NodeResult>>({})
+  // By member key, so results stay with the settings they were measured with.
+  const [results, setResults] = useState<Record<string, NodeResult>>({})
+  const [session, setSession] = useState<string>()
   const [now, setNow] = useState(() => Date.now())
   const [page, setPage] = useState(0)
   const pageRef = useRef(0)
@@ -102,22 +130,14 @@ export function App() {
     state.status === 'connected' || state.status === 'reasserting'
   const transition =
     state.status === 'connecting' || state.status === 'disconnecting'
+  const busy = pending > 0
   const locked = busy || connected || transition
   const statusLabel = busy ? '请稍候' : statusText[state.status] || '未连接'
-  const sources = profile?.sources ?? []
-  const nodes = groups.flatMap((group) => group.nodes)
-  const checking = Object.values(checks).some((result) => result.running)
-  const [wasConnected, setWasConnected] = useState(false)
-  // A batch the extension was running ends with the tunnel, and its results never arrive.
-  if (connected !== wasConnected) {
-    setWasConnected(connected)
-    if (!connected && checking)
-      setChecks((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([, result]) => !result.running),
-        ),
-      )
-  }
+  const groups = saved?.groups ?? noGroups
+  const members = groups.flatMap((group) => group.nodes)
+  const selected = members.find(({ id }) => id === saved?.selected)
+  const checks = liveResults(results, connected ? session : undefined)
+  const checking = members.some(({ key }) => checks[key]?.running)
 
   useEffect(() => {
     if (!connected) return
@@ -126,12 +146,21 @@ export function App() {
       const next = await callNative<{
         up?: number
         down?: number
+        session?: string
         checks?: Record<string, NodeResult>
       }>('getTraffic').catch(() => ({}) as Record<string, never>)
       if (!active) return
       setTraffic({ up: next.up ?? 0, down: next.down ?? 0 })
-      const reported = next.checks
-      if (reported) setChecks((current) => ({ ...current, ...reported }))
+      // A poll that got no reply says nothing about the session.
+      if (next.session) {
+        setSession(next.session)
+        const reported = byKey(
+          store.get()?.groups ?? noGroups,
+          next.checks,
+          next.session,
+        )
+        setResults((current) => ({ ...current, ...reported }))
+      }
       setNow(Date.now())
     }
     void poll()
@@ -144,62 +173,40 @@ export function App() {
 
   useEffect(() => {
     let active = true
-    const refresh = async () => {
+    // The first pass also reads the saved nodes; if it fails, the next one tries again.
+    const refresh = async (first = false) => {
       try {
-        const next = await callNative<AppState>('getState')
+        const next = await store.load()
         if (!active) return
         setState(next)
-        if (next.lastError) setError(next.lastError)
-      } catch {
-        /* The next foreground refresh reconciles transient native failures. */
+        store.apply(next.status).catch((failure) => {
+          if (active) setError(message(failure))
+        })
+      } catch (failure) {
+        if (active && first) setError(message(failure))
       }
     }
-    callNative<AppState>('getState')
-      .then(async (next) => {
-        if (!active) return
-        setState(next)
-        const rules = normalizeRouting(next.routing)
-        setRouting(rules)
-        setRoutingData(next.routingData)
-        const saved = normalizeProfile(next.profile)
-        if (!saved) return
-        const items = groupNodes(saved.sources)
-        const all = items.flatMap((group) => group.nodes)
-        const node = all.some((item) => item.name === saved.selectedNode)
-          ? (saved.selectedNode as string)
-          : all[0].name
-        setProfile(saved)
-        setGroups(items)
-        setSelected(node)
-        // An update can change the default routing; the tunnel's file follows the saved state.
-        if (next.status === 'connecting' || next.status === 'disconnecting')
-          return
-        setBusy(true)
-        try {
-          await callNative('applyConfiguration', {
-            configuration: runtimeConfig(all, node, {
-              rules: rules.rules,
-              chinaLists: Boolean(next.routingData),
-            }),
-          })
-        } finally {
-          setBusy(false)
-        }
-      })
-      .catch((failure) => {
-        if (active)
-          setError(failure instanceof Error ? failure.message : String(failure))
-      })
+    const visible = () => void refresh()
+    void refresh(true)
     const timer = window.setInterval(() => {
       if (!document.hidden) void refresh()
     }, 1500)
-    document.addEventListener('visibilitychange', refresh)
+    document.addEventListener('visibilitychange', visible)
     return () => {
       active = false
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
+      document.removeEventListener('visibilitychange', visible)
     }
   }, [])
+
+  // Plays the entrance of the list again. The rows stay mounted, as one can be collapsing or held.
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!imports || !list) return
+    list.classList.remove('fresh')
+    void list.offsetWidth
+    list.classList.add('fresh')
+  }, [imports])
 
   // WebKit keeps the old offset when the width changes, such as on rotation, instead of snapping again.
   useEffect(() => {
@@ -240,80 +247,55 @@ export function App() {
     }
   }, [])
 
-  async function commit(next: Source[], prefer = selected, imported = true) {
-    if (next.length === 0) {
-      await callNative('deleteProfile')
-      setProfile(undefined)
-      setGroups([])
-      setSelected('')
-    } else {
-      const items = groupNodes(next)
-      const all = items.flatMap((group) => group.nodes)
-      const selectedNode = all.some((node) => node.name === prefer)
-        ? prefer
-        : all[0].name
-      const saved: Profile = { sources: next, selectedNode }
-      await callNative('saveProfile', { profile: saved })
-      setProfile(saved)
-      setGroups(items)
-      setSelected(selectedNode)
-    }
-    if (imported) {
-      setURL('')
-      setAdding(false)
-      setRevision((value) => value + 1)
-    }
-  }
-
-  // A running tunnel keeps the node it started with, so the file it reloads names that node too.
-  // Saving holds `busy` so connecting cannot write the tunnel's file with the old rules meanwhile.
-  async function saveRules(rules: CustomRule[]) {
-    const node = nodes.some((item) => item.name === profile?.selectedNode)
-      ? (profile?.selectedNode as string)
-      : selected
-    setBusy(true)
-    try {
-      await callNative('saveRouting', {
-        routing: { rules },
-        ...(profile
-          ? {
-              configuration: runtimeConfig(nodes, node, {
-                rules,
-                chinaLists: Boolean(routingData),
-              }),
-            }
-          : {}),
-      })
-      setRouting({ rules })
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function testNodes(names: string[]) {
     if (transition) return
     setError('')
-    setChecks((current) => ({
-      ...current,
-      ...Object.fromEntries(names.map((name) => [name, { running: true }])),
-    }))
+    const tested = groups
+    const configuration = probeConfig(tested)
+    const all = (ids: string[], result: NodeResult) =>
+      Object.fromEntries(ids.map((id) => [id, result]))
+    const settle = (settled: Record<string, NodeResult>) =>
+      setResults((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          Object.entries(settled).filter(([key]) => current[key]?.running),
+        ),
+      }))
+    const started = byKey(tested, all(names, { running: true }))
+    setResults((current) => ({ ...current, ...started }))
+    let rest = names
     try {
-      const { results } = await callNative<{
-        results?: Record<string, NodeResult>
-      }>('testNodes', { configuration: probeConfig(nodes), names })
-      if (results)
-        setChecks((current) => ({
-          ...current,
-          ...Object.fromEntries(
-            Object.entries(results).filter(([name]) => current[name]?.running),
+      while (rest.length > 0) {
+        const batch = rest.slice(0, testBatch)
+        // The app returns the results; a tunnel only says which session took the checks, and reports them later.
+        const reply = await callNative<{
+          results?: Record<string, NodeResult>
+          session?: string
+          stopped?: boolean
+        }>('testNodes', { configuration, names: batch })
+        if (reply.session) setSession(reply.session)
+        const pending = reply.session ? { running: true } : { skipped: true }
+        settle(
+          byKey(
+            tested,
+            { ...all(batch, pending), ...reply.results },
+            reply.session,
           ),
-        }))
+        )
+        rest = rest.slice(testBatch)
+        // The app stops testing when the VPN connects.
+        if (reply.stopped) {
+          settle(byKey(tested, all(rest, { skipped: true })))
+          return
+        }
+      }
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-      setChecks((current) =>
+      setError(message(failure))
+      const waiting = byKey(tested, all(rest, { running: true }))
+      setResults((current) =>
         Object.fromEntries(
           Object.entries(current).filter(
-            ([name, result]) => !(result.running && names.includes(name)),
+            ([key, result]) => !(result.running && key in waiting),
           ),
         ),
       )
@@ -321,13 +303,12 @@ export function App() {
   }
 
   function checkLine() {
-    const result = checks[selected]
+    const result = selected && checks[selected.key]
     if (!result || result.skipped) return null
-    const type = nodes.find((node) => node.name === selected)?.type ?? ''
     const failure =
       result.failure === undefined
         ? undefined
-        : classifyFailure(result.failure, type)
+        : classifyFailure(result.failure, selected.node.type)
     const failed = stages.findIndex((item) => item.stage === failure?.stage)
     return (
       <div className="check">
@@ -354,7 +335,7 @@ export function App() {
         <button
           className="text-button"
           disabled={busy || transition || result.running}
-          onClick={() => void testNodes([selected])}
+          onClick={() => void testNodes([selected.id])}
         >
           重新检测
         </button>
@@ -363,73 +344,43 @@ export function App() {
   }
 
   async function action(task: () => Promise<void>) {
-    setBusy(true)
+    setPending((count) => count + 1)
     setError('')
     try {
       await task()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      setError(message(failure))
     } finally {
-      setBusy(false)
+      setPending((count) => count - 1)
     }
+  }
+
+  // Quick edits don't hold up the rest of the page.
+  async function edit(change: (saved: Saved) => Saved) {
+    setError('')
+    await store.change(change).catch((failure) => setError(message(failure)))
+  }
+
+  function imported(skipped: string[]) {
+    setURL('')
+    setAdding(false)
+    setImports((count) => count + 1)
+    if (skipped.length > 0) setError(`已跳过无法使用的 ${skipped.join('、')}。`)
   }
 
   async function importInput(input: string) {
-    await action(async () => {
-      if (!/^https?:\/\//i.test(input)) {
-        const { nodes: added, skipped } = parseShareLinks(input)
-        const current = sources.find((source) => source.kind === 'standalone')
-        const standalone: Source = {
-          id: 'standalone',
-          kind: 'standalone',
-          name: standaloneName,
-          yaml: nodesToYaml(
-            mergeLinks(current ? orderedNodes(current) : [], added),
-          ),
-        }
-        await commit(
-          current
-            ? sources.map((source) =>
-                source === current ? standalone : source,
-              )
-            : [...sources, standalone],
-          added[0].name,
-        )
-        if (skipped.length > 0)
-          setError(`已跳过暂不支持的 ${skipped.join('、')} 链接。`)
-        return
-      }
-      const { content } = await callNative<{ content: string }>(
-        'fetchSubscription',
-        { url: input },
-      )
-      const current = sources.find((source) => source.url === input)
-      const count = sources.filter((source) => source.kind === 'subscription')
-      await commit(
-        current
-          ? sources.map((source) =>
-              source === current ? { ...source, yaml: content } : source,
-            )
-          : [
-              ...sources,
-              {
-                id: `subscription-${Date.now()}`,
-                kind: 'subscription',
-                name: count.length ? `订阅 ${count.length + 1}` : '我的订阅',
-                url: input,
-                yaml: content,
-              },
-            ],
-      )
-    })
+    await action(async () =>
+      imported(
+        await (/^https?:\/\//i.test(input)
+          ? store.addSubscription(input)
+          : store.addLinks(input)),
+      ),
+    )
   }
 
-  function remove(task: () => Promise<void>) {
-    if (connected || transition) {
-      setError('断开连接后才能删除节点。')
-      return
-    }
-    void action(task)
+  function remove(change: (saved: Saved) => Saved) {
+    if (connected || transition) setError('断开连接后才能删除节点。')
+    else return edit(change)
   }
 
   async function toggle() {
@@ -440,18 +391,13 @@ export function App() {
         setState((current) => ({ ...current, status: 'disconnecting' }))
         return
       }
-      if (!profile) return
-      const saved = { ...profile, selectedNode: selected }
-      await callNative('saveProfile', { profile: saved })
-      setProfile(saved)
-      await callNative('connect', {
-        configuration: runtimeConfig(nodes, selected, {
-          rules: routing.rules,
-          chinaLists: Boolean(routingData),
-        }),
-        nodeName: selected,
-      })
-      setState((current) => ({ ...current, status: 'connecting' }))
+      if (!selected) return
+      await store.connect(saved)
+      setState((current) => ({
+        ...current,
+        status: 'connecting',
+        lastError: undefined,
+      }))
     })
     setToggling(false)
   }
@@ -461,17 +407,30 @@ export function App() {
     pager?.scrollTo({ left: index * pager.clientWidth, behavior: motion() })
   }
 
+  async function dismiss() {
+    if (error) return setError('')
+    const shown = state.lastError
+    await callNative('clearError', { error: shown })
+    // Only now, as a status read before it was cleared may still have brought it back.
+    setState((current) =>
+      current.lastError === shown
+        ? { ...current, lastError: undefined }
+        : current,
+    )
+  }
+
   // Each page carries the banner so an error is seen on the page that raised it.
   function banner(index: number) {
+    const shown = error || state.lastError
     return (
-      error && (
+      shown && (
         <div
           className="error"
           role={page === index ? 'alert' : undefined}
           inert={page !== index}
         >
-          {error}
-          <button onClick={() => setError('')} aria-label="关闭提示">
+          {shown}
+          <button onClick={() => void dismiss()} aria-label="关闭提示">
             ×
           </button>
         </div>
@@ -532,7 +491,7 @@ export function App() {
       const { text } = await callNative<{ text?: string }>('scanCode')
       if (text) await importInput(text.trim())
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      setError(message(failure))
     }
   }
 
@@ -562,7 +521,7 @@ export function App() {
               <Power
                 connected={connected}
                 pending={toggling || transition}
-                disabled={busy || transition || (!profile && !connected)}
+                disabled={busy || transition || (!selected && !connected)}
                 rate={traffic.up + traffic.down}
                 label={connected ? '断开连接' : '连接 VPN'}
                 onToggle={toggle}
@@ -593,7 +552,8 @@ export function App() {
                     </span>
                   </p>
                   <p className="route-label">
-                    {routingData ? '智能分流' : '全部代理'} · {selected}
+                    {saved?.routingData ? '智能分流' : '全部代理'} ·{' '}
+                    {selected?.node.name}
                     {state.connectedAt
                       ? ` · ${formatDuration(now - state.connectedAt)}`
                       : ''}
@@ -605,7 +565,7 @@ export function App() {
 
             {banner(0)}
 
-            {groups.length === 0 ? (
+            {!saved ? null : groups.length === 0 ? (
               <section className="card">
                 <div className="section-title">
                   <h2>添加节点</h2>
@@ -617,10 +577,7 @@ export function App() {
                 {!adding && addForm()}
               </section>
             ) : (
-              <section
-                key={revision}
-                className={revision ? 'card nodes fresh' : 'card nodes'}
-              >
+              <section ref={listRef} className="card nodes">
                 <div className="section-title">
                   <h2>选择节点</h2>
                   <span className="section-actions">
@@ -628,12 +585,12 @@ export function App() {
                       className="text-button"
                       disabled={busy || transition || checking}
                       onClick={() =>
-                        void testNodes(nodes.map((node) => node.name))
+                        void testNodes(members.map(({ id }) => id))
                       }
                     >
                       测速
                     </button>
-                    <span className="muted">{nodes.length}</span>
+                    <span className="muted">{members.length}</span>
                     <button
                       className="add-button"
                       aria-label="添加节点"
@@ -646,7 +603,7 @@ export function App() {
                     </button>
                   </span>
                 </div>
-                {groups.map(({ source, nodes: members }) => (
+                {groups.map(({ source, nodes }) => (
                   <div key={source.id} className="group">
                     <SwipeRow
                       label={
@@ -654,25 +611,26 @@ export function App() {
                       }
                       locked={connected || transition}
                       onDelete={() =>
-                        remove(() =>
-                          commit(
-                            sources.filter((item) => item !== source),
-                            selected,
-                            false,
-                          ),
-                        )
+                        remove(editSource(source.id, () => undefined))
                       }
                     >
                       <div className="group-head">
                         <span>{groupTitle(source)}</span>
                         <span>
-                          {members.length}
+                          {nodes.length}
                           {source.url && (
                             <button
                               className="text-button"
                               disabled={locked}
                               onClick={() =>
-                                source.url && importInput(source.url)
+                                void action(async () =>
+                                  imported(
+                                    await store.addSubscription(
+                                      source.url as string,
+                                      source.id,
+                                    ),
+                                  ),
+                                )
                               }
                             >
                               更新
@@ -681,16 +639,19 @@ export function App() {
                         </span>
                       </div>
                     </SwipeRow>
-                    {members.map((node, index) => {
+                    {nodes.map(({ id, key, node }, index) => {
                       const row = (
                         <button
-                          className={`node ${selected === node.name ? 'selected' : ''}`}
+                          className={`node ${selected?.id === id ? 'selected' : ''}`}
                           style={{ '--i': Math.min(index, 8) } as CSSProperties}
                           disabled={locked}
                           onClick={() => {
-                            setSelected(node.name)
-                            if (!checks[node.name]?.running)
-                              void testNodes([node.name])
+                            void edit((current) =>
+                              current.selected === id
+                                ? current
+                                : { ...current, selected: id },
+                            )
+                            if (!checks[key]?.running) void testNodes([id])
                           }}
                         >
                           <span className="node-symbol">
@@ -700,55 +661,32 @@ export function App() {
                             <strong>{node.name}</strong>
                             <small>{protocolLabel(node)}</small>
                           </span>
-                          {nodeLabel(checks[node.name], node.type)}
+                          {nodeLabel(checks[key], node.type)}
                           <span className="radio" />
                         </button>
                       )
                       const move = (from: number, to: number) =>
                         connected || transition
                           ? setError('断开连接后才能调整顺序。')
-                          : action(() =>
-                              commit(
-                                sources.map((item) =>
-                                  item === source
-                                    ? moveNode(item, from, to)
-                                    : item,
+                          : edit(
+                              editSource(source.id, (item) =>
+                                moveNode(
+                                  item,
+                                  nodes[from]?.node.name,
+                                  nodes[to]?.node.name,
                                 ),
-                                selected,
-                                false,
                               ),
                             )
                       return (
-                        <DragRow key={node.name} index={index} onMove={move}>
+                        <DragRow key={id} index={index} onMove={move}>
                           {source.kind === 'standalone' ? (
                             <SwipeRow
                               label="删除"
                               locked={connected || transition}
                               onDelete={() =>
-                                remove(() => {
-                                  const remaining = orderedNodes(source).filter(
-                                    (_, position) => position !== index,
-                                  )
-                                  return commit(
-                                    remaining.length
-                                      ? sources.map((item) =>
-                                          item === source
-                                            ? {
-                                                ...item,
-                                                yaml: nodesToYaml(remaining),
-                                                order: remaining.map(
-                                                  (node) => node.name,
-                                                ),
-                                              }
-                                            : item,
-                                        )
-                                      : sources.filter(
-                                          (item) => item !== source,
-                                        ),
-                                    selected,
-                                    false,
-                                  )
-                                })
+                                remove(
+                                  editSource(source.id, withoutNode(node.name)),
+                                )
                               }
                             >
                               {row}
@@ -779,7 +717,7 @@ export function App() {
                       className="danger-button"
                       onClick={() => {
                         setClearing(false)
-                        remove(() => commit([], '', false))
+                        remove((current) => ({ ...current, sources: [] }))
                       }}
                     >
                       清除
@@ -808,11 +746,16 @@ export function App() {
         <section className="page" aria-label={pages[1]}>
           <div className="page-body">
             <Rules
-              rules={routing.rules}
-              routingData={routingData}
-              onSave={saveRules}
+              rules={saved?.rules ?? noRules}
+              routingData={saved?.routingData}
+              onSave={(change) =>
+                store.change((current) => ({
+                  ...current,
+                  rules: change(current.rules),
+                }))
+              }
               onError={setError}
-              locked={busy || transition}
+              locked={busy || transition || !saved}
               banner={banner(1)}
             />
           </div>
@@ -841,16 +784,7 @@ export function App() {
             void action(async () => {
               if (file.size > 4 * 1024 * 1024)
                 throw new Error('配置文件不能超过 4 MB。')
-              const yaml = await file.text()
-              await commit([
-                ...sources,
-                {
-                  id: `file-${Date.now()}`,
-                  kind: 'file',
-                  name: file.name,
-                  yaml,
-                },
-              ])
+              imported(await store.addFile(file.name, await file.text()))
             })
           event.target.value = ''
         }}

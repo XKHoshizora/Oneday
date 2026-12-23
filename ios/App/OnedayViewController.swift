@@ -15,6 +15,8 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
     private var lastStatus = NEVPNStatus.invalid
     private var routingData: String?
     private var loading: Task<Void, Never>?
+    // The last of the calls that change the saved files or the tunnel. They run in order, also those of a page that has gone.
+    private var lastChange: Task<Void, Never>?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -83,6 +85,9 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
 
     // iOS reclaims the web content process of backgrounded apps, which leaves an empty page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // What the old page was saving goes on, and the new one must not read files that it still replaces or puts back.
+        let earlier = loading
+        loading = Task { await earlier?.value; await lastChange?.value }
         webView.reload()
     }
 
@@ -95,10 +100,11 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
         switch method {
         case "getState":
             // Until the saved VPN configuration loads, the status would read as disconnected.
+            // Only a new page waits here; the status poll is answered while a change is still being applied.
             await loading?.value
             var result: [String: Any] = ["status": tunnel.status, "tunnelAvailable": tunnel.isSupported]
-            if let data = try OnedayStore.read("profile.json") { result["profile"] = try JSONSerialization.jsonObject(with: data) }
-            // Unreadable exceptions are dropped rather than keeping the saved nodes from loading.
+            // A file that is not JSON is dropped: the page saves nothing before it has loaded, so it could never be replaced.
+            if let data = try OnedayStore.read("profile.json"), let profile = try? JSONSerialization.jsonObject(with: data) { result["profile"] = profile }
             if let data = try OnedayStore.read("routing.json"), let routing = try? JSONSerialization.jsonObject(with: data) { result["routing"] = routing }
             if let routingData { result["routingData"] = routingData }
             if let date = tunnel.connectedAt { result["connectedAt"] = date.timeIntervalSince1970 * 1000 }
@@ -108,41 +114,32 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             guard let url = args["url"] as? String else { throw OnedayError.message("Missing subscription URL.") }
             return ["content": try await subscriptions.fetch(url)]
         case "saveProfile":
-            guard tunnel.canChangeProfile, let profile = args["profile"] as? [String: Any], let sources = profile["sources"] as? [[String: Any]],
+            guard let profile = args["profile"] as? [String: Any], let sources = profile["sources"] as? [[String: Any]],
                   !sources.isEmpty, sources.allSatisfy({ ($0["yaml"] as? String)?.isEmpty == false }) else {
-                throw OnedayError.message("Disconnect first and import a valid profile.")
+                throw OnedayError.message("Invalid saved nodes.")
             }
             let data = try JSONSerialization.data(withJSONObject: profile)
             // Each source is capped when imported; this bounds several of them together.
-            guard data.count <= SubscriptionClient.maximumBytes * 2 else { throw OnedayError.message("Saved nodes would exceed 8 MB.") }
-            try OnedayStore.write(data, to: "profile.json")
-            return true
+            guard data.count <= SubscriptionClient.maximumBytes * 2 else { throw OnedayError.message("保存的节点超过 8 MB。") }
+            return try await save(args, data, to: "profile.json", whileRunning: false)
         case "saveRouting":
             guard let routing = args["routing"] as? [String: Any], let rules = routing["rules"] as? [[String: Any]], rules.count <= 300 else {
                 throw OnedayError.message("Invalid routing rules.")
             }
             let data = try JSONSerialization.data(withJSONObject: routing)
             guard data.count <= 256 * 1024 else { throw OnedayError.message("Routing rules would exceed 256 KB.") }
-            let previous = try OnedayStore.read("routing.json")
-            try OnedayStore.write(data, to: "routing.json")
-            do {
-                if args["configuration"] != nil { try await tunnel.apply(configuration: Self.configuration(args)) }
-            } catch {
-                if let previous { try? OnedayStore.write(previous, to: "routing.json") } else { try? OnedayStore.remove("routing.json") }
-                throw error
-            }
-            return true
+            return try await save(args, data, to: "routing.json", whileRunning: true)
         case "applyConfiguration":
-            try await tunnel.apply(configuration: Self.configuration(args))
-            return true
+            return try await save(args, whileRunning: true)
         case "connect":
-            try await tunnel.connect(configuration: Self.configuration(args))
-            return true
+            let configuration = try Self.configuration(args)
+            return try await change { [tunnel] in try await tunnel.connect(configuration: configuration) }
         case "deleteProfile":
-            guard tunnel.canChangeProfile else { throw OnedayError.message("Disconnect before deleting nodes.") }
-            try OnedayStore.remove("profile.json")
-            try OnedayStore.remove("runtime.yaml")
-            return true
+            return try await change { [tunnel] in try await tunnel.save(nil, to: "profile.json", configuration: nil, whileRunning: false) }
+        case "checkNodes":
+            let configuration = try Self.configuration(args)
+            guard let error = try await nodeTester.check(configuration) else { return [String: Any]() }
+            return ["error": error]
         case "scanCode":
             // A second tap while the scanner is up would otherwise leave its call unanswered.
             guard presentedViewController == nil else { return [String: Any]() }
@@ -155,10 +152,9 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             let configuration = try Self.configuration(args)
             switch tunnel.status {
             case "connected", "reasserting":
-                try await tunnel.test(names)
-                return ["sent": true]
+                return ["session": try await tunnel.test(names)]
             case "connecting", "disconnecting":
-                throw OnedayError.message("VPN 正在连接或断开，请稍后再试。")
+                return ["stopped": true]
             default:
                 var task = UIBackgroundTaskIdentifier.invalid
                 task = UIApplication.shared.beginBackgroundTask {
@@ -166,7 +162,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
                     task = .invalid
                 }
                 defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
-                return ["results": try await nodeTester.test(configuration: configuration, names: names)]
+                return try await nodeTester.test(configuration: configuration, names: names)
             }
         case "haptic":
             switch args["kind"] as? String {
@@ -175,15 +171,33 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
             return true
+        case "clearError":
+            // The extension may have stored another error since the page read the one it shows.
+            if let shown = args["error"] as? String, try OnedayStore.read("last-error.txt") == Data(shown.utf8) { OnedayStore.writeError(nil) }
+            return true
         case "getTraffic": return await tunnel.traffic()
         case "disconnect": tunnel.disconnect(); return true
         default: throw OnedayError.message("Unsupported app operation.")
         }
     }
 
+    /// Without a configuration there is no node left for the tunnel to start.
+    private func save(_ args: [String: Any], _ data: Data? = nil, to file: String? = nil, whileRunning: Bool) async throws -> Bool {
+        let configuration = args["configuration"] == nil ? nil : try Self.configuration(args)
+        return try await change { [tunnel] in try await tunnel.save(data, to: file, configuration: configuration, whileRunning: whileRunning) }
+    }
+
+    private func change(_ body: @escaping () async throws -> Void) async throws -> Bool {
+        let earlier = lastChange
+        let task = Task { await earlier?.value; try await body() }
+        lastChange = Task { _ = await task.result }
+        try await task.value
+        return true
+    }
+
     private static func configuration(_ args: [String: Any]) throws -> String {
         guard let configuration = args["configuration"] as? String, configuration.utf8.count <= SubscriptionClient.maximumBytes else {
-            throw OnedayError.message("Missing or oversized VPN configuration.")
+            throw OnedayError.message("节点太多，配置超过 4 MB，VPN 无法使用。")
         }
         return configuration
     }

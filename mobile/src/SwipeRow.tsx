@@ -12,7 +12,8 @@ type SwipeRowProps = {
   label: string
   // A locked row still opens, but deleting reports why instead of collapsing the row.
   locked: boolean
-  onDelete: () => void
+  // The row stays collapsed until this settles, then shows again if it is still listed.
+  onDelete: () => void | Promise<void>
   children: ReactNode
 }
 
@@ -24,6 +25,7 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
   const draggedRef = useRef(false)
   const [offset, setOffset] = useState(0)
   const [dragging, setDragging] = useState(false)
+  const [removing, setRemoving] = useState(false)
   // Rows open just wide enough for their own delete button.
   const reveal = () => (deleteRef.current?.offsetWidth ?? 68) + 8
 
@@ -82,27 +84,45 @@ export function SwipeRow({ label, locked, onDelete, children }: SwipeRowProps) {
 
   // A drag, or a tap that only closes an open row, must not select what is underneath.
   function guard(event: MouseEvent<HTMLDivElement>) {
-    if (!draggedRef.current && offset === 0) return
+    // One without a count comes from a keyboard, not from the finger that dragged.
+    const dragged = draggedRef.current && event.detail > 0
+    draggedRef.current = false
+    if (!dragged && offset === 0) return
     event.preventDefault()
     event.stopPropagation()
-    if (!draggedRef.current) setOffset(0)
-    draggedRef.current = false
+    if (!dragged) setOffset(0)
   }
 
   function remove() {
-    const row = rowRef.current
     setOffset(0)
-    if (locked || !row) return onDelete()
-    row
-      .animate(
-        [
-          { height: `${row.offsetHeight}px`, opacity: 1 },
-          { height: '0px', opacity: 0 },
-        ],
-        { duration: 240, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' },
-      )
-      .finished.then(onDelete, onDelete)
+    if (locked) void onDelete()
+    else setRemoving(true)
   }
+
+  // The list can change while the row collapses, so this calls the `onDelete` of the latest render.
+  const collapsed = useEffectEvent(() =>
+    Promise.resolve(onDelete()).finally(() => setRemoving(false)),
+  )
+  useEffect(() => {
+    const row = rowRef.current
+    if (!removing || !row) return
+    const animation = row.animate(
+      [
+        { height: `${row.offsetHeight}px`, opacity: 1 },
+        { height: '0px', opacity: 0 },
+      ],
+      {
+        duration: 240,
+        easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+        fill: 'forwards',
+      },
+    )
+    animation.finished.then(
+      () => collapsed(),
+      () => {},
+    )
+    return () => animation.cancel()
+  }, [removing])
 
   return (
     <div ref={rowRef} className={offset < -24 ? 'swipe-row open' : 'swipe-row'}>

@@ -37,34 +37,37 @@ final class TunnelController {
     var connectedAt: Date? { manager?.connection.status == .connected ? manager?.connection.connectedDate : nil }
 
     func traffic() async -> [String: Any] {
-        guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else { return [:] }
-        return await withCheckedContinuation { continuation in
-            do {
-                try session.sendProviderMessage(Data("traffic".utf8)) { data in
-                    let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                    continuation.resume(returning: ["up": json["up"] as? Int ?? 0, "down": json["down"] as? Int ?? 0, "checks": json["checks"] as? [String: Any] ?? [:]])
-                }
-            } catch {
-                continuation.resume(returning: [:])
-            }
-        }
+        guard let session = runningSession, let reply = try? await send(Data("traffic".utf8), to: session, within: 5) else { return [:] }
+        var result: [String: Any] = ["up": reply["up"] as? Int ?? 0, "down": reply["down"] as? Int ?? 0, "checks": reply["checks"] as? [String: Any] ?? [:]]
+        if let id = reply["session"] as? String { result["session"] = id }
+        return result
     }
 
-    /// Hands a batch to the running tunnel. Results arrive in later `traffic()` replies.
-    func test(_ names: [String]) async throws {
-        guard let session = manager?.connection as? NETunnelProviderSession, [.connected, .reasserting].contains(session.status) else {
-            throw OnedayError.message("VPN 未在运行。")
+    /// Hands a batch to the running tunnel and returns the session that took it. Results arrive in later `traffic()` replies.
+    func test(_ names: [String]) async throws -> String {
+        guard let session = runningSession else { throw OnedayError.message("VPN 未在运行。") }
+        let reply = try await send(JSONSerialization.data(withJSONObject: ["test": names]), to: session, within: 10)
+        guard reply?["ok"] as? Bool == true, let id = reply?["session"] as? String else { throw OnedayError.message(reply?["error"] as? String ?? "VPN 没有响应") }
+        return id
+    }
+
+    private var runningSession: NETunnelProviderSession? {
+        guard let session = manager?.connection as? NETunnelProviderSession, [.connected, .reasserting].contains(session.status) else { return nil }
+        return session
+    }
+
+    /// Returns nil when no answer came: the extension may end without giving one. The limit is counted in steps,
+    /// because time the app spends suspended would otherwise use it up while the answer waits to be delivered.
+    private func send(_ message: Data, to session: NETunnelProviderSession, within seconds: Int) async throws -> [String: Any]? {
+        let (replies, reply) = AsyncStream.makeStream(of: Data?.self)
+        try session.sendProviderMessage(message) { reply.yield($0); reply.finish() }
+        let limit = Task {
+            for _ in 0..<seconds { try await Task.sleep(for: .seconds(1)) }
+            reply.finish()
         }
-        let message = try JSONSerialization.data(withJSONObject: ["test": names])
-        let reply: Data? = try await withCheckedThrowingContinuation { continuation in
-            do {
-                try session.sendProviderMessage(message) { continuation.resume(returning: $0) }
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
-        let result = reply.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        guard result?["ok"] as? Bool == true else { throw OnedayError.message(result?["error"] as? String ?? "VPN 没有响应") }
+        defer { limit.cancel() }
+        for await data in replies { return data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
+        return nil
     }
 
     func connect(configuration: String) async throws {
@@ -92,33 +95,37 @@ final class TunnelController {
 #endif
     }
 
-    /// Brings runtime.yaml in line with the saved nodes and rules. A running tunnel reloads it, and if that
-    /// fails the previous file is restored so the file always describes what the tunnel runs.
-    func apply(configuration: String) async throws {
+    /// Replaces a saved file and the runtime.yaml generated from it as one change; nil removes a file. What waits or can be
+    /// refused comes first and the files follow without a wait between them, so the app ending on the way cannot leave
+    /// the system a tunnel to start with a node that is no longer saved.
+    func save(_ data: Data? = nil, to file: String? = nil, configuration: String?, whileRunning: Bool) async throws {
         try await load()
-        let data = Data(configuration.utf8)
-        let previous = try OnedayStore.read("runtime.yaml")
-        guard data != previous else { return }
-        if canChangeProfile { return try OnedayStore.write(data, to: "runtime.yaml") }
-        guard let session = manager?.connection as? NETunnelProviderSession, [.connected, .reasserting].contains(session.status) else {
-            throw OnedayError.message("VPN 正在连接或断开，请稍后再试。")
+        guard canChangeProfile || whileRunning else { throw OnedayError.message("请先断开连接，再修改节点。") }
+        guard canChangeProfile || configuration != nil || file == nil else { throw OnedayError.message("当前连接的节点已不在列表中，请先断开连接。") }
+        var files = [(name: "runtime.yaml", data: configuration.map { Data($0.utf8) })]
+        if let file { files.append((file, data)) }
+        let changes = try files.map { (name: $0.name, old: try OnedayStore.read($0.name), new: $0.data) }.filter { $0.old != $0.new }
+        let reloads = !canChangeProfile && configuration != nil && changes.contains { $0.name == "runtime.yaml" }
+        let session = reloads ? runningSession : nil
+        guard !reloads || session != nil else { throw OnedayError.message("VPN 正在连接或断开，请稍后再试。") }
+
+        func put(_ data: Data?, in name: String) throws {
+            if let data { try OnedayStore.write(data, to: name) } else { try OnedayStore.remove(name) }
         }
-        try OnedayStore.write(data, to: "runtime.yaml")
+        func undo() { for change in changes { try? put(change.old, in: change.name) } }
         do {
-            let reply: Data? = try await withCheckedThrowingContinuation { continuation in
-                do {
-                    try session.sendProviderMessage(Data("reload".utf8)) { continuation.resume(returning: $0) }
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-            let result = reply.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            guard result?["ok"] as? Bool == true else {
-                throw OnedayError.message("新规则未能应用到当前连接：\(result?["error"] as? String ?? "VPN 没有响应")")
-            }
+            for change in changes { try put(change.new, in: change.name) }
         } catch {
-            if let previous { try? OnedayStore.write(previous, to: "runtime.yaml") }
+            undo()
             throw error
+        }
+
+        guard let session else { return }
+        // The extension answers after what it is already doing, which can include waiting 10 s for a network and 20 s for the system.
+        // One that gives no answer still follows the files, so only a refusal undoes the change.
+        if let reply = try? await send(Data("reload".utf8), to: session, within: 40), reply["ok"] as? Bool != true {
+            undo()
+            throw OnedayError.message("新规则未能应用到当前连接：\(reply["error"] as? String ?? "")")
         }
     }
 

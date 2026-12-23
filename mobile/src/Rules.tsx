@@ -55,11 +55,14 @@ type Draft = {
   action: RuleAction
 }
 
+type Change = (rules: CustomRule[]) => CustomRule[]
+
 type RulesProps = {
   rules: CustomRule[]
   routingData?: string
-  // Saving rejects with a message when the rules could not be stored or applied to the tunnel.
-  onSave: (rules: CustomRule[]) => Promise<void>
+  // Applies `change` to the rules as stored when its turn comes, one save at a time. Rejects with a
+  // message, keeping the stored rules, when they could not be stored or applied to the tunnel.
+  onSave: (change: Change) => Promise<void>
   onError: (message: string) => void
   locked: boolean
   // Shown under the page title, where an error raised on this page can be seen.
@@ -76,27 +79,27 @@ export function Rules({
 }: RulesProps) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [problem, setProblem] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [saves, setSaves] = useState(0)
+  const saving = saves > 0
   const busy = locked || saving
+  // `onSave` queues behind this page's own saves, so only other work refuses a delete.
+  const refusing = locked && !saving
 
   function open(next: Draft) {
     setProblem('')
     setDraft(next)
   }
 
-  async function save(next: CustomRule[]) {
-    setSaving(true)
+  async function save(change: Change, report: (message: string) => void) {
+    setSaves((count) => count + 1)
     try {
-      await onSave(next)
+      await onSave(change)
       return true
     } catch (failure) {
-      const message =
-        failure instanceof Error ? failure.message : String(failure)
-      if (draft) setProblem(message)
-      else onError(message)
+      report(failure instanceof Error ? failure.message : String(failure))
       return false
     } finally {
-      setSaving(false)
+      setSaves((count) => count - 1)
     }
   }
 
@@ -125,21 +128,20 @@ export function Rules({
       setProblem(`例外规则最多 ${maxRules} 条。`)
       return
     }
-    const rule: CustomRule = {
-      id: draft.id ?? `rule-${Date.now()}`,
-      kind: draft.kind,
-      value,
-      action: draft.action,
-      enabled: rules.find((item) => item.id === draft.id)?.enabled ?? true,
-    }
-    const next = draft.id
-      ? rules.map((item) => (item.id === draft.id ? rule : item))
-      : [...rules, rule]
-    if (await save(next)) setDraft(null)
+    const { id = `rule-${Date.now()}`, kind, action } = draft
+    const change: Change = draft.id
+      ? (current) =>
+          current.map((rule) =>
+            rule.id === id ? { ...rule, kind, value, action } : rule,
+          )
+      : (current) => [...current, { id, kind, value, action, enabled: true }]
+    if (await save(change, setProblem)) setDraft(null)
   }
 
-  async function remove(id: string) {
-    if (await save(rules.filter((rule) => rule.id !== id))) setDraft(null)
+  async function remove(id: string, report: (message: string) => void) {
+    const change: Change = (current) => current.filter((rule) => rule.id !== id)
+    if (await save(change, report))
+      setDraft((current) => (current?.id === id ? null : current))
   }
 
   const current = kinds.find((item) => item.kind === draft?.kind) ?? kinds[0]
@@ -181,11 +183,11 @@ export function Rules({
             <SwipeRow
               key={rule.id}
               label="删除"
-              locked={busy}
+              locked={refusing}
               onDelete={() =>
-                busy
+                refusing
                   ? onError('请等待当前操作完成后再删除规则。')
-                  : void remove(rule.id)
+                  : remove(rule.id, onError)
               }
             >
               <div className={rule.enabled ? 'rule' : 'rule off'}>
@@ -217,11 +219,13 @@ export function Rules({
                   disabled={busy}
                   onClick={() =>
                     void save(
-                      rules.map((item) =>
-                        item.id === rule.id
-                          ? { ...item, enabled: !item.enabled }
-                          : item,
-                      ),
+                      (current) =>
+                        current.map((item) =>
+                          item.id === rule.id
+                            ? { ...item, enabled: !item.enabled }
+                            : item,
+                        ),
+                      onError,
                     )
                   }
                 >
@@ -328,7 +332,9 @@ export function Rules({
                       type="button"
                       className="text-button danger-text"
                       disabled={busy}
-                      onClick={() => draft.id && void remove(draft.id)}
+                      onClick={() =>
+                        draft.id && void remove(draft.id, setProblem)
+                      }
                     >
                       删除
                     </button>

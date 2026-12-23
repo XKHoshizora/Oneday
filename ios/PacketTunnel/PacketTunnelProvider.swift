@@ -1,4 +1,5 @@
 import Clash
+import CryptoKit
 import Foundation
 import NetworkExtension
 
@@ -16,13 +17,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     // The flow keeps one pending read; a bridge that replaces another only receives packets
     // when both read through the same reader.
     private lazy var packetReads = SharedPacketFlowReads(packetFlow)
+    private var appliedSettings: Data?
+    // Of the runtime.yaml the core runs, and of the last one it refused.
+    private var configuration: SHA256.Digest?
+    private var refused: SHA256.Digest?
     // Guarded by pathLock; `running` lets the path handler read the tunnel state off coreQueue.
     private var running = false
     private var checkedInterface: UInt32 = 0
     private var pathCheck: DispatchWorkItem?
-    // Guarded by checksLock. A new generation orphans checks still in flight after a stop.
+    // Guarded by checksLock. Each started core is a session of its own: checks in flight when it stops never report,
+    // and the page tells from the session that they are gone.
     private var checks: [String: [String: Any]] = [:]
-    private var checkGeneration = 0
+    private var session: String?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         coreQueue.async { [self] in
@@ -66,19 +72,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                         checkQueue.asyncAfter(deadline: .now() + 2, execute: item)
                     }
                     pathLock.unlock()
-                    target?.updateDefaultInterface(snapshot.interfaceName, interfaceIndex: Int32(bitPattern: snapshot.interfaceIndex), isExpensive: snapshot.expensive, isConstrained: snapshot.constrained, supportsIPv4: snapshot.supportsIPv4, supportsIPv6: snapshot.supportsIPv6)
+                    if let target { notify(target, of: snapshot) }
                     if snapshot.isReady { ready.signal() }
                 }
                 monitor.start(queue: pathQueue)
                 guard ready.wait(timeout: .now() + 10) == .success else { throw OnedayError.message("No physical network is available.") }
-                guard let core = ClashNewService(self, &error) else { throw (error as Error?) ?? OnedayError.message("The VPN core could not be created.") }
-                if let error { throw error }
-                service = core
-                try core.start(yaml)
+                try startCore(yaml)
+                configuration = SHA256.hash(data: data)
                 OnedayStore.writeError(nil)
                 completionHandler(nil)
-                pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
-                enqueueCheck(nil)
             } catch {
                 OnedayStore.writeError(error)
                 cleanup()
@@ -97,39 +99,93 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             guard messageData == Data("reload".utf8) else {
                 if let names = testNames(in: messageData) {
                     var reply: [String: Any] = ["ok": true]
-                    if service == nil { reply = ["ok": false, "error": "VPN 未在运行。"] } else { enqueueCheck(names) }
+                    if service == nil { reply = ["ok": false, "error": "VPN 未在运行。"] } else { reply["session"] = enqueueCheck(names) }
                     completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                     return
                 }
+                follow()
                 guard service != nil else { completionHandler?(nil); return }
                 var reply = (try? JSONSerialization.jsonObject(with: Data(ClashTrafficJSON().utf8))) as? [String: Any] ?? [:]
-                checksLock.lock(); reply["checks"] = checks; checksLock.unlock()
+                checksLock.lock(); reply["checks"] = checks; reply["session"] = session; checksLock.unlock()
                 completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                 return
             }
-            var reply: [String: Any] = ["ok": true]
+            let hadCore = service != nil
             do {
-                guard let service, let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
-                    throw OnedayError.message("VPN 未在运行。")
-                }
-                try service.reload(yaml)
-                // Connections opened under the previous rules would otherwise keep their old route.
-                ClashCloseAllConnections()
+                try reload()
+                completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": true]))
             } catch {
-                reply = ["ok": false, "error": error.localizedDescription]
+                completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": false, "error": error.localizedDescription]))
+                if hadCore, service == nil { report(error) }
             }
-            completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
         }
     }
 
-    private func cleanup() {
+    /// The app shows the stored error. Without a core the tunnel must not go on looking connected.
+    private func report(_ error: Error) {
+        OnedayStore.writeError(error)
+        if service == nil { cancelTunnelWithError(error) }
+    }
+
+    /// The core runs what runtime.yaml says, also when no request to reload came through: the app can end before it asks, or
+    /// change the file while the tunnel starts.
+    private func follow() {
+        guard service != nil, let data = try? OnedayStore.read("runtime.yaml") else { return }
+        let saved = SHA256.hash(data: data)
+        guard saved != configuration, saved != refused else { return }
+        do { try reload() } catch { report(error) }
+    }
+
+    /// Brings the core to the configuration in runtime.yaml.
+    private func reload() throws {
+        guard let service, let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
+            throw OnedayError.message("VPN 未在运行。")
+        }
+        let requested = SHA256.hash(data: data)
+        guard requested != configuration else { return }
+        let outcome = service.reloadClassified(yaml)
+        switch outcome?.errorClass {
+        case "", ClashCoreOutcomeCommitted:
+            // Connections opened under the previous rules would otherwise keep their old route.
+            ClashCloseAllConnections()
+        case ClashCoreOutcomeConfig:
+            refused = requested
+            throw OnedayError.message(outcome?.message ?? "")
+        default:
+            // Mostly memory: the core builds the new configuration beside the running one and refuses without room for both.
+            // Replacing the core needs room for one. The tunnel keeps its routes, so traffic waits instead of going around it.
+            reasserting = true
+            defer { reasserting = false }
+            stopCore()
+            do { try startCore(yaml) } catch { cleanup(); throw error }
+        }
+        configuration = requested
+    }
+
+    private func startCore(_ yaml: String) throws {
+        var error: NSError?
+        guard let core = ClashNewService(self, &error) else { throw (error as Error?) ?? OnedayError.message("The VPN core could not be created.") }
+        if let error { throw error }
+        service = core
+        try core.start(yaml)
+        pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
+        checksLock.lock(); session = UUID().uuidString; checksLock.unlock()
+        enqueueCheck(nil)
+    }
+
+    private func stopCore() {
+        pathLock.lock(); listener = nil; running = false; pathCheck?.cancel(); pathCheck = nil; pathLock.unlock()
+        checksLock.lock(); session = nil; checks = [:]; checksLock.unlock()
         try? service?.close()
         service = nil
         bridge?.stop()
         bridge = nil
+    }
+
+    private func cleanup() {
+        stopCore()
         monitor.cancel()
-        pathLock.lock(); listener = nil; running = false; pathCheck?.cancel(); pathCheck = nil; pathLock.unlock()
-        checksLock.lock(); checkGeneration += 1; checks = [:]; checksLock.unlock()
+        appliedSettings = nil
     }
 
     private func testNames(in data: Data) -> [String]? {
@@ -137,44 +193,43 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         return names
     }
 
-    // cleanup() clears `running` before it bumps the generation, so a check that captured the new generation still sees running == false.
-    private func isCurrent(_ generation: Int) -> Bool {
-        checksLock.lock(); let sameGeneration = generation == checkGeneration; checksLock.unlock()
-        guard sameGeneration else { return false }
-        pathLock.lock(); defer { pathLock.unlock() }
-        return running
+    private func isCurrent(_ started: String) -> Bool {
+        checksLock.lock(); defer { checksLock.unlock() }
+        return started == session
     }
 
     // nil checks the selected node after a DNS warm-up. The network work runs on checkQueue; marking named nodes `running` happens on the caller's queue.
-    private func enqueueCheck(_ names: [String]?) {
-        checksLock.lock()
-        let generation = checkGeneration
+    @discardableResult
+    private func enqueueCheck(_ names: [String]?) -> String? {
+        checksLock.lock(); defer { checksLock.unlock() }
+        guard let started = session else { return nil }
         names?.forEach { checks[$0] = ["running": true] }
-        checksLock.unlock()
         checkQueue.async { [weak self] in
-            guard let self, isCurrent(generation) else { return }
+            guard let self, isCurrent(started) else { return }
             var targets = names ?? []
             if names == nil {
                 NodeProbe.warmDNS()
-                guard isCurrent(generation), let selected = NodeProbe.selectedNode() else { return }
+                guard isCurrent(started), let selected = NodeProbe.selectedNode() else { return }
                 targets = [selected]
                 checksLock.lock()
-                if generation == checkGeneration { checks[selected] = ["running": true] }
+                // A check the user asked for meanwhile is waiting behind this one and would seem finished by it.
+                let requested = checks[selected]?["running"] != nil
+                if started == session { checks[selected] = ["running": true] }
                 checksLock.unlock()
+                if requested { return }
             }
             NodeProbe.run(targets, concurrency: 1, shouldContinue: { [weak self] in
-                guard let self else { return false }
-                checksLock.lock(); defer { checksLock.unlock() }
-                return generation == checkGeneration && ClashMemoryFootprint() < 30 * 1024 * 1024
+                self?.isCurrent(started) == true && ClashMemoryFootprint() < 30 * 1024 * 1024
             }, report: { [weak self] name, result in
                 guard let self else { return }
                 var stored = result
                 stored["at"] = Int(Date().timeIntervalSince1970 * 1000)
                 checksLock.lock()
-                if generation == checkGeneration { checks[name] = stored }
+                if started == session { checks[name] = stored }
                 checksLock.unlock()
             })
         }
+        return started
     }
 
     func openTun(_ options: (any ClashTunOptionsProtocol)?, ret0_: UnsafeMutablePointer<Int32>?) throws {
@@ -209,11 +264,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             v6.excludedRoutes = ipv6Routes(options.getInet6RouteExcludeAddress())
             settings.ipv6Settings = v6
         }
-        let applied = DispatchSemaphore(value: 0)
-        var settingsError: Error?
-        setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
-        guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
-        if let settingsError { throw settingsError }
+        // A core that replaces another asks for the same settings, and applying them again could drop the routes for a moment.
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: settings, requiringSecureCoding: true)
+        if archived != appliedSettings {
+            let applied = DispatchSemaphore(value: 0)
+            var settingsError: Error?
+            setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
+            guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
+            if let settingsError { throw settingsError }
+            appliedSettings = archived
+        }
         let bridge = PacketFlowBridge(packetFlow: packetReads, maxPendingPackets: 256, maxPendingBytes: 1024 * 1024) { [weak self] error in
             OnedayStore.writeError(error)
             self?.cancelTunnelWithError(error)
@@ -237,12 +297,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     }
 
     func startDefaultInterfaceMonitor(_ listener: (any ClashInterfaceUpdateListenerProtocol)?) throws {
-        pathLock.lock()
-        self.listener = listener
-        let snapshot = path
-        pathLock.unlock()
-        guard let snapshot, snapshot.isReady else { throw OnedayError.message("No active physical interface.") }
-        listener?.updateDefaultInterface(snapshot.interfaceName, interfaceIndex: Int32(bitPattern: snapshot.interfaceIndex), isExpensive: snapshot.expensive, isConstrained: snapshot.constrained, supportsIPv4: snapshot.supportsIPv4, supportsIPv6: snapshot.supportsIPv6)
+        guard let listener else { return }
+        pathLock.lock(); self.listener = listener; var latest = path; pathLock.unlock()
+        // A core that replaces another can start between two networks and learns of the next one from the monitor. A change
+        // that the monitor reports during this call may arrive first, so the last word here is always the current path.
+        while let snapshot = latest {
+            notify(listener, of: snapshot)
+            pathLock.lock(); latest = path == snapshot ? nil : path; pathLock.unlock()
+        }
+    }
+
+    private func notify(_ listener: any ClashInterfaceUpdateListenerProtocol, of path: PhysicalPathSnapshot) {
+        listener.updateDefaultInterface(path.interfaceName, interfaceIndex: Int32(bitPattern: path.interfaceIndex), isExpensive: path.expensive, isConstrained: path.constrained, supportsIPv4: path.supportsIPv4, supportsIPv6: path.supportsIPv6)
     }
 
     func closeDefaultInterfaceMonitor(_ listener: (any ClashInterfaceUpdateListenerProtocol)?) throws {

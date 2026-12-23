@@ -2,13 +2,24 @@ import { load } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
 import {
+  type ClashNode,
   groupNodes,
+  legacySelection,
   moveNode,
   normalizeProfile,
+  orderedNodes,
   parseNodes,
+  probeConfig,
   runtimeConfig,
   type Source,
 } from './profile'
+
+const file = (id: string, yaml: string): Source => ({
+  id,
+  kind: 'file',
+  name: id,
+  yaml,
+})
 
 const fixture = `proxies:
   - name: Reality
@@ -37,13 +48,17 @@ const fixture = `proxies:
 
 describe('Clash subscription import', () => {
   it('preserves REALITY, Vision and Hysteria2 options through runtime generation', () => {
-    const before = parseNodes(fixture)
     const result = load(
-      runtimeConfig(before, 'Hy2', { rules: [], chinaLists: true }),
+      runtimeConfig(groupNodes([file('a', fixture)]), 'a:Hy2', {
+        rules: [],
+        chinaLists: true,
+      }),
     ) as Record<string, unknown>
-    expect(result.proxies).toEqual(before)
+    expect(result.proxies).toEqual(
+      parseNodes(fixture).map((node) => ({ ...node, name: `a:${node.name}` })),
+    )
     expect(result['proxy-groups']).toEqual([
-      { name: 'Oneday', type: 'select', proxies: ['Hy2'] },
+      { name: 'Oneday', type: 'select', proxies: ['a:Hy2'] },
     ])
     expect(result.rules).toContain('MATCH,Oneday')
     expect(result).not.toHaveProperty('external-controller')
@@ -69,9 +84,31 @@ describe('Clash subscription import', () => {
     const started = performance.now()
     expect(() => parseNodes(bomb)).toThrow('引用')
     expect(performance.now() - started).toBeLessThan(500)
+    const long = `text: &text ${'x'.repeat(100_000)}\nproxies:\n  - name: Long\n    ${node}\n    extra: [${Array(100).fill('*text').join(', ')}]\n`
+    expect(() => parseNodes(long)).toThrow('引用')
   })
 
-  it('migrates single-source profiles and keeps node names unique across groups', () => {
+  it('merges settings that nodes share with `<<`', () => {
+    const [node] = parseNodes(
+      'shared: &shared {tls: true, port: 1}\nproxies:\n  - {name: A, type: vless, server: example.com, port: 443, <<: *shared}\n',
+    )
+    expect(node).toMatchObject({ tls: true, port: 443 })
+    expect(node).not.toHaveProperty('<<')
+  })
+
+  it('lists nodes with only a port range, but not entries that lead to no server', () => {
+    const [{ nodes }] = groupNodes([
+      {
+        id: 'a',
+        kind: 'file',
+        name: 'a',
+        yaml: 'proxies:\n  - {name: Direct, type: direct}\n  - {name: Hop, type: hysteria2, server: example.com, ports: 1-9}\n',
+      },
+    ])
+    expect(nodes.map(({ node }) => node.name)).toEqual(['Hop'])
+  })
+
+  it('migrates single-source profiles and the selection older versions saved by shown name', () => {
     const links = normalizeProfile({ name: '节点链接', yaml: fixture })
     const subscription = normalizeProfile({
       name: '我的订阅',
@@ -87,22 +124,70 @@ describe('Clash subscription import', () => {
       selectedNode: 'Hy2',
       sources: [{ kind: 'subscription', url: 'https://example.com/sub' }],
     })
-    const groups = groupNodes([...links!.sources, ...subscription!.sources])
-    expect(groups.map((group) => group.source.kind)).toEqual([
+    const sources = [...links!.sources, ...subscription!.sources]
+    expect(groupNodes(sources).map((group) => group.source.kind)).toEqual([
       'subscription',
       'standalone',
     ])
-    expect(groups[1].nodes.map((node) => node.name)).toEqual([
-      'Reality 2',
-      'Hy2 2',
+    expect(legacySelection({ sources, selectedNode: 'Hy2' })).toBe(
+      'subscription-1:Hy2',
+    )
+    expect(legacySelection({ sources, selectedNode: 'Hy2 2' })).toBe(
+      'standalone:Hy2',
+    )
+  })
+
+  it('keeps chained and oddly named nodes apart from other sources and the core', () => {
+    const chained = `proxies:
+  - {name: Oneday, type: hysteria2, server: example.com, port: 1}
+  - {name: DIRECT, type: hysteria2, server: example.com, port: 1, dialer-proxy: Oneday}
+`
+    const groups = groupNodes([file('a', chained), file('b', chained)])
+    const { proxies } = load(probeConfig(groups)) as { proxies: ClashNode[] }
+    expect(proxies.map((node) => [node.name, node['dialer-proxy']])).toEqual([
+      ['a:Oneday', undefined],
+      ['a:DIRECT', 'a:Oneday'],
+      ['b:Oneday', undefined],
+      ['b:DIRECT', 'b:Oneday'],
     ])
+  })
+
+  it('never sends a node around the one it connects through', () => {
+    const chained = `proxies:
+  - {name: A, type: hysteria2, server: example.com, port: 1, dialer-proxy: DIRECT}
+  - {name: B, type: hysteria2, server: example.com, port: 1}
+`
+    const names = (source: Source) =>
+      orderedNodes(source).map((node) => node.name)
+    expect(names(file('a', chained))).toEqual(['A', 'B'])
+    const named = file(
+      'a',
+      `${chained}  - {name: DIRECT, type: other, server: example.com, port: 1}\n`,
+    )
+    expect(names({ ...named, skipped: ['DIRECT'] })).toEqual(['B'])
+  })
+
+  it('tells a node apart by every node on its way', () => {
+    const key = (port: number) =>
+      groupNodes([
+        file(
+          'a',
+          `proxies:
+  - {name: A, type: hysteria2, server: example.com, port: 1, dialer-proxy: B}
+  - {name: B, type: hysteria2, server: example.com, port: 1, dialer-proxy: C}
+  - {name: C, type: hysteria2, server: example.com, port: ${port}, dialer-proxy: B}
+`,
+        ),
+      ])[0].nodes[0].key
+    expect(key(1)).toBe(key(1))
+    expect(key(1)).not.toBe(key(2))
   })
 
   it('rejects unsupported containers and invalid selections before native connection', () => {
     expect(() => parseNodes('<html>not a subscription</html>')).toThrow()
     expect(() => parseNodes('proxy-providers: {}')).toThrow()
     expect(() =>
-      runtimeConfig(parseNodes(fixture), 'missing', {
+      runtimeConfig(groupNodes([file('a', fixture)]), 'missing', {
         rules: [],
         chinaLists: true,
       }),
@@ -110,10 +195,9 @@ describe('Clash subscription import', () => {
   })
 
   it('keeps a moved node in place when its subscription adds and drops nodes', () => {
-    const source = { id: 's', kind: 'subscription' as const, name: 's' }
-    const moved = moveNode({ ...source, yaml: fixture }, 1, 0)
+    const moved = moveNode(file('s', fixture), 'Hy2', 'Reality')
     const names = (yaml: string) =>
-      groupNodes([{ ...moved, yaml }])[0].nodes.map((node) => node.name)
+      orderedNodes({ ...moved, yaml }).map((node) => node.name)
     expect(names(fixture)).toEqual(['Hy2', 'Reality'])
     const added = fixture.replace(
       'proxies:',
@@ -124,22 +208,5 @@ describe('Clash subscription import', () => {
       'Reality',
       'New',
     ])
-  })
-
-  it('keeps the names of nodes that repeat an earlier group when they are reordered', () => {
-    const first = { id: 'a', kind: 'file' as const, name: 'a', yaml: fixture }
-    const second: Source = {
-      ...first,
-      id: 'b',
-      yaml: fixture.replace('name: Hy2', 'name: Reality 2'),
-    }
-    const names = (source: Source) =>
-      Object.fromEntries(
-        groupNodes([first, source])[1].nodes.map((node) => [
-          node.name,
-          node.type,
-        ]),
-      )
-    expect(names(moveNode(second, 1, 0))).toEqual(names(second))
   })
 })

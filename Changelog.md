@@ -27,3 +27,14 @@
 - Fix a Hysteria2 connection that stopped carrying traffic when the network dropped large packets, and update the core to mihomo 1.19.35.
 - Fix 「扫描二维码」 staying on screen when the camera read a code while the photo picker was open.
 - Stop a subscription download that has not finished after 2 minutes, and explain failed downloads in Chinese.
+- Fix deleted nodes coming back, and another node being used than the one selected, after quick edits, a subscription update or reopening the app.
+- Import configurations whose nodes share settings with `<<`, and skip a node that cannot be used instead of refusing the whole import.
+- Fix 「分流」 exceptions undoing each other when deleted or switched in quick succession.
+- Fix the page scrolling on by itself when the list changed while a node was being dragged.
+- Name the cause when a node check fails on a wrong XHTTP path or an unanswered connection.
+- Fix 「分流」 changes being refused while connected when the VPN is short of memory.
+- Fix the VPN following other 「分流」 rules than the app shows after a change was interrupted.
+- Fix node checks that never finish after the VPN is turned off and on again.
+- Fix the VPN error message coming back after it is closed, and not showing when the same error happens again.
+- Fix speed tests of more than 500 nodes, and show their results as they arrive.
+- Fix a deleted node still being able to start from iOS Settings.
