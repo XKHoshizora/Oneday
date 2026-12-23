@@ -171,6 +171,10 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
             return true
+        case "clearError":
+            // The extension may have stored another error since the page read the one it shows.
+            if let shown = args["error"] as? String, try OnedayStore.read("last-error.txt") == Data(shown.utf8) { OnedayStore.writeError(nil) }
+            return true
         case "getTraffic": return await tunnel.traffic()
         case "disconnect": tunnel.disconnect(); return true
         default: throw OnedayError.message("Unsupported app operation.")

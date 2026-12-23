@@ -171,17 +171,12 @@ export function App() {
 
   useEffect(() => {
     let active = true
-    let lastError: string | undefined
     // The first pass also reads the saved nodes; if it fails, the next one tries again.
     const refresh = async (first = false) => {
       try {
         const next = await store.load()
         if (!active) return
         setState(next)
-        // The native side repeats it until the next connection, also after it was dismissed here.
-        if (next.lastError && next.lastError !== lastError)
-          setError(next.lastError)
-        lastError = next.lastError
         store.apply(next.status).catch((failure) => {
           if (active) setError(message(failure))
         })
@@ -375,7 +370,11 @@ export function App() {
       }
       if (!selected) return
       await store.connect(saved)
-      setState((current) => ({ ...current, status: 'connecting' }))
+      setState((current) => ({
+        ...current,
+        status: 'connecting',
+        lastError: undefined,
+      }))
     })
     setToggling(false)
   }
@@ -385,17 +384,30 @@ export function App() {
     pager?.scrollTo({ left: index * pager.clientWidth, behavior: motion() })
   }
 
+  async function dismiss() {
+    if (error) return setError('')
+    const shown = state.lastError
+    await callNative('clearError', { error: shown })
+    // Only now, as a status read before it was cleared may still have brought it back.
+    setState((current) =>
+      current.lastError === shown
+        ? { ...current, lastError: undefined }
+        : current,
+    )
+  }
+
   // Each page carries the banner so an error is seen on the page that raised it.
   function banner(index: number) {
+    const shown = error || state.lastError
     return (
-      error && (
+      shown && (
         <div
           className="error"
           role={page === index ? 'alert' : undefined}
           inert={page !== index}
         >
-          {error}
-          <button onClick={() => setError('')} aria-label="关闭提示">
+          {shown}
+          <button onClick={() => void dismiss()} aria-label="关闭提示">
             ×
           </button>
         </div>

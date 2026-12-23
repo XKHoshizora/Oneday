@@ -7,6 +7,7 @@ export type AppState = {
   routing?: unknown
   // Version of the China lists installed for the tunnel; absent when none are usable.
   routingData?: string
+  // Why the tunnel last failed; it stays until clearError or the next connection.
   lastError?: string
 }
 declare global {
