@@ -38,3 +38,7 @@
 - Fix the VPN error message coming back after it is closed, and not showing when the same error happens again.
 - Fix speed tests of more than 500 nodes, and show their results as they arrive.
 - Fix a deleted node still being able to start from iOS Settings.
+- Fix node links from server panels, v2rayN and Shadowrocket that were refused, or imported as a node that could not connect.
+- Keep the certificate checks that a node link asks for.
+- Say why a pasted link cannot be used, and import the others.
+- Fix garbled node names that contain a percent sign.

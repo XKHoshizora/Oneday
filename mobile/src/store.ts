@@ -233,7 +233,7 @@ export function createStore(native: typeof callNative) {
         selected: nodeId(standalone, added[0].name),
       }
     })
-    return [...skipped.map((scheme) => `${scheme} 链接`), ...unusable]
+    return [...skipped, ...unusable]
   }
 
   return {

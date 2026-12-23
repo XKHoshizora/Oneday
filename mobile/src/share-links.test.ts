@@ -13,6 +13,9 @@ import { mergeLinks, parseShareLinks } from './share-links'
 const reality =
   'vless://00000000-0000-4000-8000-000000000001@203.0.113.7:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.example.org&fp=chrome&pbk=test-Public_key&sid=0123456789abcdef&type=tcp&headerType=none&spx=%2F#%E8%8A%82%E7%82%B9-Reality'
 
+const plain =
+  'vless://00000000-0000-4000-8000-000000000001@node.example.net:443'
+
 describe('share link import', () => {
   it('maps a VLESS REALITY link to the outbound a Clash subscription would provide', () => {
     const yaml = nodesToYaml(parseShareLinks(reality).nodes)
@@ -95,6 +98,7 @@ describe('share link import', () => {
         network: 'ws',
         tls: true,
         servername: 'cdn.example.net',
+        'client-fingerprint': 'chrome',
         'ws-opts': { path: '/ray', headers: { Host: 'cdn.example.net' } },
       },
       {
@@ -107,6 +111,41 @@ describe('share link import', () => {
         sni: 'example.net',
       },
     ])
+  })
+
+  it.each([
+    // Shadowrocket's keys only fill in for the standard ones, which other clients also write
+    // behind a base64 address.
+    [
+      'security=tls&type=ws&host=a.test&path=%2Fa&sni=b.test',
+      {
+        network: 'ws',
+        servername: 'b.test',
+        'ws-opts': { path: '/a', headers: { Host: 'a.test' } },
+      },
+    ],
+    [
+      'obfs=websocket&path=/a&obfsParam=%7B%22Host%22%3A%22a.test%22%7D',
+      { 'ws-opts': { path: '/a', headers: { Host: 'a.test' } } },
+    ],
+    [
+      'obfs=http&path=/a&obfsParam=a.test',
+      {
+        network: 'http',
+        'http-opts': { path: ['/a'], headers: { Host: ['a.test'] } },
+      },
+    ],
+  ])('maps %s on a plain or base64 address', (query, expected) => {
+    const address = plain.slice('vless://'.length)
+    const [first, ...others] = query.split('&')
+    for (const link of [
+      `${plain}?${query}`,
+      `vless://none:${address}?${query}`,
+      `vless://${btoa(address)}?${query}`,
+      `vless://${btoa(`${address}?${query}`)}`,
+      `vless://${btoa(`${address}?${first}`)}?${others.join('&')}`,
+    ])
+      expect(parseShareLinks(link).nodes[0]).toMatchObject(expected)
   })
 
   it('maps Hysteria2 port hopping, obfuscation and TLS options', () => {
@@ -131,6 +170,53 @@ describe('share link import', () => {
     ])
   })
 
+  it.each([
+    ['insecure=true', { 'skip-cert-verify': true }],
+    [
+      `allowInsecure=1&fingerprint=${'ab'.repeat(32)}`,
+      { 'skip-cert-verify': true, fingerprint: 'ab'.repeat(32) },
+    ],
+    [
+      `pinSHA256=${'ab'.repeat(32)}&pinSHA256=`,
+      { fingerprint: 'ab'.repeat(32) },
+    ],
+    [
+      'obfs=gecko&obfs-password=x&minPacketSize=600&maxPacketSize=1100',
+      { 'obfs-min-packet-size': 600, 'obfs-max-packet-size': 1100 },
+    ],
+    [
+      `pinSHA256=${Array(32).fill('AB').join('-')}`,
+      { fingerprint: 'ab'.repeat(32) },
+    ],
+    [
+      'ech=AEX%2BDQBB&vcn=a.test',
+      {
+        'ech-opts': { enable: true, config: 'AEX+DQBB' },
+        'name-cert-verify': 'a.test',
+      },
+    ],
+  ])('maps hysteria2 %s', (query, expected) => {
+    expect(
+      parseShareLinks(`hy2://us@er:pass@node.example.net?${query}`).nodes[0],
+    ).toMatchObject({
+      server: 'node.example.net',
+      password: 'us@er:pass',
+      ...expected,
+    })
+  })
+
+  it.each([
+    [`${plain}?security=tls&pcs=${'ab'.repeat(32)},${'cd'.repeat(32)}`, '指纹'],
+    [`${plain}?security=tls&pcs=abcd`, '指纹'],
+    [`${plain}?security=tls&vcn=a.test,b.test`, '证书域名'],
+    [
+      `${plain}?fm=${encodeURIComponent('{"tcp":[{"type":"sudoku"}]}')}`,
+      'sudoku',
+    ],
+  ])('refuses %s instead of dropping a setting', (link, message) => {
+    expect(() => parseShareLinks(link)).toThrow(message)
+  })
+
   it('splits pasted links, keeps spaced names and skips schemes it cannot map', () => {
     const { nodes, skipped } = parseShareLinks(
       `${reality}${reality} vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9 hy2://fixture@example.net:443#Tokyo Hy2 `,
@@ -140,7 +226,7 @@ describe('share link import', () => {
       '节点-Reality 2',
       'Tokyo Hy2',
     ])
-    expect(skipped).toEqual(['vmess://'])
+    expect(skipped).toEqual(['vmess:// 链接'])
     expect(
       mergeLinks(
         nodes,
@@ -163,14 +249,121 @@ describe('share link import', () => {
     ).toThrow('kcp')
   })
 
+  it.each([
+    // Transports go by several names: "http" is HTTP/2, or a disguise when it is a TCP header.
+    ['type=raw', { network: 'tcp' }],
+    ['type=splithttp&path=%2Fa', { network: 'xhttp' }],
+    [
+      'type=http&host=a.test&path=%2Fa',
+      { network: 'h2', 'h2-opts': { path: '/a', host: ['a.test'] } },
+    ],
+    [
+      'type=tcp&headerType=http&host=a.test,b.test&path=%2Fa',
+      {
+        network: 'http',
+        'http-opts': {
+          path: ['/a'],
+          headers: { Host: ['a.test', 'b.test'] },
+        },
+      },
+    ],
+    [
+      'type=httpupgrade&host=a.test&path=%2Fa%3Fed%3D2560',
+      {
+        network: 'ws',
+        'ws-opts': {
+          path: '/a',
+          headers: { Host: 'a.test' },
+          'v2ray-http-upgrade': true,
+          'v2ray-http-upgrade-fast-open': true,
+        },
+      },
+    ],
+    // Without a host the server expects the SNI, then the address; mihomo would make one up.
+    ['type=ws', { 'ws-opts': { headers: { Host: 'node.example.net' } } }],
+    [
+      'type=ws&security=tls&sni=a.test',
+      { 'ws-opts': { headers: { Host: 'a.test' } } },
+    ],
+    // mihomo leaves uTLS out for an unknown name, and REALITY can't connect without it.
+    ['security=tls&fp=Firefox', { 'client-fingerprint': 'firefox' }],
+    ['security=tls&fp=randomizednoalpn', { 'client-fingerprint': 'chrome' }],
+    // Only changes what the client sends, so the node works without it.
+    [
+      `fm=${encodeURIComponent('{"tcp":[{"type":"fragment"}]}')}`,
+      { network: 'tcp' },
+    ],
+    [
+      `fm=${encodeURIComponent('{"udp":[{"type":"salamander"}]}')}`,
+      { network: 'tcp' },
+    ],
+    ['packetEncoding=packet', { 'packet-addr': true }],
+    ['security=tls&allowInsecure=true', { 'skip-cert-verify': true }],
+    [
+      `security=tls&pcs=${encodeURIComponent(btoa('a'.repeat(32)))}&vcn=a.test`,
+      { fingerprint: '61'.repeat(32), 'name-cert-verify': 'a.test' },
+    ],
+    [
+      'security=tls&ech=AEX%2BDQBB',
+      { 'ech-opts': { enable: true, config: 'AEX+DQBB' } },
+    ],
+    [
+      'security=tls&ech=a.test%2Bhttps%3A%2F%2Fdns.example.net%2Fdns-query',
+      { 'ech-opts': { enable: true, 'query-server-name': 'a.test' } },
+    ],
+    // 3x-ui leaves the name empty by default and shares the server's "tun|multi" pair as is.
+    ['type=grpc', { 'grpc-opts': { 'grpc-service-name': '//Tun' } }],
+    [
+      'type=grpc&serviceName=%2Fa%2Ftun%7Cmulti',
+      { 'grpc-opts': { 'grpc-service-name': '/a/tun' } },
+    ],
+  ])('maps vless %s', (query, expected) => {
+    expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
+      expected,
+    )
+  })
+
+  it('verifies the server when a link says so, whatever its other names for it say', () => {
+    for (const link of [
+      'hy2://fixture@node.example.net?insecure=0&allowInsecure=1',
+      `${plain}?security=tls&insecure=0&allowInsecure=1`,
+    ])
+      expect(parseShareLinks(link).nodes[0]).not.toHaveProperty(
+        'skip-cert-verify',
+      )
+  })
+
+  it('keeps readable names that contain a bare percent sign', () => {
+    const names = parseShareLinks(
+      `${plain}#100% 节点 ${plain}#%E8%8A%82%E7%82%B9%20100%`,
+    ).nodes.map((node) => node.name)
+    expect(names).toEqual(['100% 节点', '节点 100%'])
+  })
+
+  it('imports the other links of a paste when one is unsupported', () => {
+    const { nodes, skipped } = parseShareLinks(
+      `${plain}?type=kcp#KCP ${plain}#TCP`,
+    )
+    expect(nodes.map((node) => node.name)).toEqual(['TCP'])
+    expect(skipped).toEqual(['vless:// 链接（暂不支持 kcp 传输方式）'])
+  })
+
   it('maps XHTTP path, host, mode and extra settings', () => {
     const extra = encodeURIComponent(
       JSON.stringify({
         xPaddingBytes: '100-1000',
         noGRPCHeader: true,
+        headers: { 'User-Agent': 'Test Agent' },
+        sessionIDPlacement: 'header',
+        sessionKey: 'X-Session',
+        uplinkHTTPMethod: 'PUT',
+        xPaddingObfsMode: true,
+        uplinkDataPlacement: 'header',
+        uplinkDataKey: '',
         xmux: { maxConcurrency: '16-32', hKeepAlivePeriod: 30 },
       }),
-    )
+      // Marzban and 3x-ui form-encode the query, so spaces arrive as "+".
+    ).replaceAll('%20', '+')
     const link = reality
       .replace('flow=xtls-rprx-vision&', '')
       .replace(
@@ -184,6 +377,15 @@ describe('share link import', () => {
         host: 'cdn.example.org',
         'x-padding-bytes': '100-1000',
         'no-grpc-header': true,
+        headers: { 'User-Agent': 'Test Agent' },
+        'session-placement': 'header',
+        'session-key': 'X-Session',
+        'uplink-http-method': 'PUT',
+        // Xray's own defaults, which its links leave out and mihomo doesn't know.
+        'x-padding-key': 'x_padding',
+        'x-padding-placement': 'queryInHeader',
+        'x-padding-method': 'repeat-x',
+        'uplink-data-key': 'X-Data',
         'reuse-settings': {
           'max-concurrency': '16-32',
           'h-keep-alive-period': 30,
