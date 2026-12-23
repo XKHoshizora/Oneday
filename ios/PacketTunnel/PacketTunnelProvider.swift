@@ -16,6 +16,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     // The flow keeps one pending read; a bridge that replaces another only receives packets
     // when both read through the same reader.
     private lazy var packetReads = SharedPacketFlowReads(packetFlow)
+    private var appliedSettings: Data?
     // Guarded by pathLock; `running` lets the path handler read the tunnel state off coreQueue.
     private var running = false
     private var checkedInterface: UInt32 = 0
@@ -72,15 +73,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 }
                 monitor.start(queue: pathQueue)
                 guard ready.wait(timeout: .now() + 10) == .success else { throw OnedayError.message("No physical network is available.") }
-                guard let core = ClashNewService(self, &error) else { throw (error as Error?) ?? OnedayError.message("The VPN core could not be created.") }
-                if let error { throw error }
-                service = core
-                try core.start(yaml)
+                try startCore(yaml)
                 OnedayStore.writeError(nil)
                 completionHandler(nil)
-                pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
-                checksLock.lock(); session = UUID().uuidString; checksLock.unlock()
-                enqueueCheck(nil)
             } catch {
                 OnedayStore.writeError(error)
                 cleanup()
@@ -109,29 +104,68 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                 return
             }
-            var reply: [String: Any] = ["ok": true]
+            let hadCore = service != nil
             do {
-                guard let service, let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
-                    throw OnedayError.message("VPN 未在运行。")
-                }
-                try service.reload(yaml)
-                // Connections opened under the previous rules would otherwise keep their old route.
-                ClashCloseAllConnections()
+                try reload()
+                completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": true]))
             } catch {
-                reply = ["ok": false, "error": error.localizedDescription]
+                completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": false, "error": error.localizedDescription]))
+                // Replacing the core failed; without one the tunnel must not go on looking connected.
+                if hadCore, service == nil {
+                    OnedayStore.writeError(error)
+                    cancelTunnelWithError(error)
+                }
             }
-            completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
         }
     }
 
-    private func cleanup() {
+    private func reload() throws {
+        guard let service, let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
+            throw OnedayError.message("VPN 未在运行。")
+        }
+        let outcome = service.reloadClassified(yaml)
+        switch outcome?.errorClass {
+        case "", ClashCoreOutcomeCommitted:
+            // Connections opened under the previous rules would otherwise keep their old route.
+            ClashCloseAllConnections()
+        case ClashCoreOutcomeConfig:
+            throw OnedayError.message(outcome?.message ?? "")
+        default:
+            // Mostly memory: the core builds the new configuration beside the running one and refuses without room for both.
+            // Replacing the core needs room for one. The tunnel keeps its routes, so traffic waits instead of going around it.
+            pathLock.lock(); let online = path?.isReady == true; pathLock.unlock()
+            guard online else { throw OnedayError.message("当前没有网络，请稍后再试。") }
+            reasserting = true
+            stopCore()
+            do { try startCore(yaml) } catch { cleanup(); throw error }
+            reasserting = false
+        }
+    }
+
+    private func startCore(_ yaml: String) throws {
+        var error: NSError?
+        guard let core = ClashNewService(self, &error) else { throw (error as Error?) ?? OnedayError.message("The VPN core could not be created.") }
+        if let error { throw error }
+        service = core
+        try core.start(yaml)
+        pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
+        checksLock.lock(); session = UUID().uuidString; checksLock.unlock()
+        enqueueCheck(nil)
+    }
+
+    private func stopCore() {
+        pathLock.lock(); listener = nil; running = false; pathCheck?.cancel(); pathCheck = nil; pathLock.unlock()
+        checksLock.lock(); session = nil; checks = [:]; checksLock.unlock()
         try? service?.close()
         service = nil
         bridge?.stop()
         bridge = nil
+    }
+
+    private func cleanup() {
+        stopCore()
         monitor.cancel()
-        pathLock.lock(); listener = nil; running = false; pathCheck?.cancel(); pathCheck = nil; pathLock.unlock()
-        checksLock.lock(); session = nil; checks = [:]; checksLock.unlock()
+        appliedSettings = nil
     }
 
     private func testNames(in data: Data) -> [String]? {
@@ -207,11 +241,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             v6.excludedRoutes = ipv6Routes(options.getInet6RouteExcludeAddress())
             settings.ipv6Settings = v6
         }
-        let applied = DispatchSemaphore(value: 0)
-        var settingsError: Error?
-        setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
-        guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
-        if let settingsError { throw settingsError }
+        // A core that replaces another asks for the same settings, and applying them again could drop the routes for a moment.
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: settings, requiringSecureCoding: true)
+        if archived != appliedSettings {
+            let applied = DispatchSemaphore(value: 0)
+            var settingsError: Error?
+            setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
+            guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
+            if let settingsError { throw settingsError }
+            appliedSettings = archived
+        }
         let bridge = PacketFlowBridge(packetFlow: packetReads, maxPendingPackets: 256, maxPendingBytes: 1024 * 1024) { [weak self] error in
             OnedayStore.writeError(error)
             self?.cancelTunnelWithError(error)
