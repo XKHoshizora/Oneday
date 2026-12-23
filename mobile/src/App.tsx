@@ -337,7 +337,7 @@ export function App() {
 
   function remove(change: (saved: Saved) => Saved) {
     if (connected || transition) setError('断开连接后才能删除节点。')
-    else void edit(change)
+    else return edit(change)
   }
 
   async function toggle() {
