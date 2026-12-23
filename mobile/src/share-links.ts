@@ -17,6 +17,7 @@ export function parseShareLinks(text: string): {
   const nodes: ClashNode[] = []
   const skipped = new Set<string>()
   const names = new Set<string>()
+  let refusal: Error | undefined
   for (const chunk of text.match(linkPattern) ?? []) {
     const link = trimLink(chunk)
     const protocol = link.slice(0, link.indexOf(':')).toLowerCase()
@@ -28,9 +29,16 @@ export function parseShareLinks(text: string): {
       skipped.add(`${protocol}://`)
       continue
     }
-    const node = protocol === 'vless' ? vless(link) : hysteria2(link)
-    nodes.push({ ...node, name: uniqueName(node.name, names) })
+    try {
+      const node = protocol === 'vless' ? vless(link) : hysteria2(link)
+      nodes.push({ ...node, name: uniqueName(node.name, names) })
+    } catch (error) {
+      refusal ??= error as Error
+      const reason = (error as Error).message.replace(/。$/, '')
+      skipped.add(`${protocol}://（${reason}）`)
+    }
   }
+  if (nodes.length === 0 && refusal) throw refusal
   if (nodes.length === 0)
     throw new Error(
       skipped.size > 0

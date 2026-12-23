@@ -252,6 +252,14 @@ describe('share link import', () => {
     )
   })
 
+  it('imports the other links of a paste when one is unsupported', () => {
+    const { nodes, skipped } = parseShareLinks(
+      `${plain}?type=kcp#KCP ${plain}#TCP`,
+    )
+    expect(nodes.map((node) => node.name)).toEqual(['TCP'])
+    expect(skipped).toEqual(['vless://（暂不支持 kcp 传输方式）'])
+  })
+
   it('maps XHTTP path, host, mode and extra settings', () => {
     const extra = encodeURIComponent(
       JSON.stringify({
