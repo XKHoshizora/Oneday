@@ -214,7 +214,7 @@ describe('share link import', () => {
       '节点-Reality 2',
       'Tokyo Hy2',
     ])
-    expect(skipped).toEqual(['vmess://'])
+    expect(skipped).toEqual(['vmess:// 链接'])
     expect(
       mergeLinks(
         nodes,
@@ -319,7 +319,7 @@ describe('share link import', () => {
       `${plain}?type=kcp#KCP ${plain}#TCP`,
     )
     expect(nodes.map((node) => node.name)).toEqual(['TCP'])
-    expect(skipped).toEqual(['vless://（暂不支持 kcp 传输方式）'])
+    expect(skipped).toEqual(['vless:// 链接（暂不支持 kcp 传输方式）'])
   })
 
   it('maps XHTTP path, host, mode and extra settings', () => {

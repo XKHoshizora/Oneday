@@ -26,7 +26,7 @@ export function parseShareLinks(text: string): {
       protocol !== 'hysteria2' &&
       protocol !== 'hy2'
     ) {
-      skipped.add(`${protocol}://`)
+      skipped.add(`${protocol}:// 链接`)
       continue
     }
     try {
@@ -35,14 +35,14 @@ export function parseShareLinks(text: string): {
     } catch (error) {
       refusal ??= error as Error
       const reason = (error as Error).message.replace(/。$/, '')
-      skipped.add(`${protocol}://（${reason}）`)
+      skipped.add(`${protocol}:// 链接（${reason}）`)
     }
   }
   if (nodes.length === 0 && refusal) throw refusal
   if (nodes.length === 0)
     throw new Error(
       skipped.size > 0
-        ? `暂不支持 ${[...skipped].join('、')} 链接。目前支持订阅链接，以及 vless:// 和 hysteria2:// 节点链接。`
+        ? `暂不支持 ${[...skipped].join('、')}。目前支持订阅链接，以及 vless:// 和 hysteria2:// 节点链接。`
         : '无法识别的链接。请粘贴 https 订阅链接，或 vless:// 和 hysteria2:// 节点链接。',
     )
   return { nodes, skipped: [...skipped] }
