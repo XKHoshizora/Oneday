@@ -21,7 +21,7 @@ function fakeNative(files: Record<string, unknown> = {}) {
       : []
     if (method === 'getState')
       return {
-        status: 'disconnected',
+        status: files.status ?? 'disconnected',
         profile: files.profile,
         routing: files.routing,
       }
@@ -158,34 +158,33 @@ describe('saved state', () => {
 
   it('leaves out nodes the core refuses, and keeps the old nodes when none is left', async () => {
     const { store, downloads } = await opened(['a', yaml(node('A'))])
+    const bad = (name: string) =>
+      `  - {name: "${name}", type: nonexistent, server: x.example, port: 1}\n`
     downloads.set(
       'https://a.example/',
       Promise.resolve(
         yaml(
           node('A'),
-          '  - {name: Bad, type: nonexistent, server: x.example, port: 1}\n',
-          node('Chained', ', dialer-proxy: Bad'),
+          bad('A]x'),
+          bad('proxy 0: b'),
+          node('Chained', ', dialer-proxy: "A]x"'),
+          node('Grouped', ', dialer-proxy: 自动选择'),
         ),
       ),
     )
     expect(await store.addSubscription('https://a.example/', 'a')).toEqual([
-      'Bad',
+      'A]x',
+      'proxy 0: b',
       'Chained',
+      'Grouped',
     ])
     const { groups } = store.get()!
     expect(groups[0].nodes.map(({ node }) => node.name)).toEqual(['A'])
 
-    downloads.set(
-      'https://a.example/',
-      Promise.resolve(
-        yaml(
-          '  - {name: Bad, type: nonexistent, server: x.example, port: 1}\n',
-        ),
-      ),
-    )
+    downloads.set('https://a.example/', Promise.resolve(yaml(bad('Bad'))))
     await expect(
       store.addSubscription('https://a.example/', 'a'),
-    ).rejects.toThrow('没有可用的节点')
+    ).rejects.toThrow('没有可用的节点：unsupport proxy type: nonexistent')
     expect(store.get()?.groups).toBe(groups)
   })
 
@@ -208,5 +207,22 @@ describe('saved state', () => {
     await expect(failed).rejects.toThrow()
     await later
     expect(store.get()).toMatchObject({ selected: 'a:A', rules: [{ id: 'r' }] })
+    await expect(store.connect('a:B')).rejects.toThrow('没有保存')
+    await store.connect('a:A')
+  })
+
+  it('brings the tunnel configuration up to date once a starting tunnel settles', async () => {
+    const app = fakeNative({
+      profile: {
+        sources: [{ id: 'a', kind: 'file', name: 'a', yaml: yaml(node('A')) }],
+      },
+      status: 'connecting',
+    })
+    const store = createStore(app.native)
+    await store.load()
+    expect(app.files.runtime).toBeUndefined()
+    app.files.status = 'connected'
+    await store.load()
+    expect(app.runtime()['proxy-groups'][0].proxies).toEqual(['a:A'])
   })
 })

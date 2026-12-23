@@ -81,7 +81,8 @@ export function groupNodes(sources: Source[]): Group[] {
       source,
       nodes: nodes.map((node) => {
         const id = nodeId(source.id, node.name)
-        return { id, key: `${id} ${JSON.stringify(node)}`, node }
+        const dialer = nodes.find((other) => other.name === dialerOf(node))
+        return { id, key: `${id} ${JSON.stringify([node, dialer])}`, node }
       }),
     }
   })
@@ -112,11 +113,26 @@ export function legacySelection(profile: Profile): string | undefined {
   return undefined
 }
 
+function dialerOf(node: ClashNode) {
+  return node['dialer-proxy'] as string | undefined
+}
+
+// A node can connect through another one of its source. If that one is missing, as proxy groups are,
+// the core refuses the whole configuration.
+function connectable(nodes: ClashNode[]): ClashNode[] {
+  const names = new Set(['DIRECT', ...nodes.map((node) => node.name)])
+  const kept = nodes.filter((node) => {
+    const dialer = dialerOf(node)
+    return !dialer || names.has(dialer)
+  })
+  return kept.length === nodes.length ? nodes : connectable(kept)
+}
+
 // Nodes the saved order doesn't name, such as ones a subscription added, keep their place after it.
 export function orderedNodes(source: Source): ClashNode[] {
   const skipped = new Set(source.skipped)
-  const nodes = parseNodes(source.yaml).filter(
-    (node) => !skipped.has(node.name),
+  const nodes = connectable(
+    parseNodes(source.yaml).filter((node) => !skipped.has(node.name)),
   )
   if (!source.order) return nodes
   const rank = new Map(source.order.map((value, index) => [value, index]))
@@ -128,10 +144,14 @@ export function orderedNodes(source: Source): ClashNode[] {
 }
 
 // Moves a node to where `target` is. Either can be gone if the source changed during the drag.
-export function moveNode(source: Source, name: string, target: string): Source {
+export function moveNode(
+  source: Source,
+  name: string | undefined,
+  target: string | undefined,
+): Source {
   const names = orderedNodes(source).map((node) => node.name)
-  const from = names.indexOf(name)
-  const to = names.indexOf(target)
+  const from = names.findIndex((value) => value === name)
+  const to = names.findIndex((value) => value === target)
   if (from < 0 || to < 0) return source
   names.splice(to, 0, ...names.splice(from, 1))
   return { ...source, order: names }
@@ -261,7 +281,7 @@ function outbounds(groups: Group[]) {
   return groups.flatMap(({ nodes }) => {
     const ids = new Map(nodes.map(({ id, node }) => [node.name, id]))
     return nodes.map(({ id, node }) => {
-      const dialer = ids.get(node['dialer-proxy'] as string)
+      const dialer = ids.get(dialerOf(node) ?? '')
       return { ...node, name: id, ...(dialer && { 'dialer-proxy': dialer }) }
     })
   })

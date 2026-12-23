@@ -8,6 +8,7 @@ import {
   nodesToYaml,
   normalizeProfile,
   orderedNodes,
+  parseNodes,
   probeConfig,
   runtimeConfig,
   type Source,
@@ -34,6 +35,8 @@ const standalone = 'standalone'
 // the outcome of the one before it, so nothing that waits, such as a download, can write back an old copy.
 export function createStore(native: typeof callNative) {
   let saved: Saved | undefined
+  // Whether the tunnel's file matches `saved`; a tunnel that is starting or stopping can't take it yet.
+  let applied = false
   let queue: Promise<unknown> = Promise.resolve()
   const listeners = new Set<() => void>()
 
@@ -58,23 +61,16 @@ export function createStore(native: typeof callNative) {
   // Also the status poll. Until the saved state has been read, edits are refused rather than replace it.
   async function load(): Promise<AppState> {
     const state = await native<AppState>('getState')
-    if (!saved)
+    const settled =
+      state.status !== 'connecting' && state.status !== 'disconnecting'
+    if (!saved || (settled && !applied))
       await enqueue(async () => {
-        if (saved) return
-        const profile = normalizeProfile(state.profile) ?? { sources: [] }
-        const initial = complete({
-          sources: profile.sources,
-          selected: profile.selected ?? legacySelection(profile),
-          rules: normalizeRouting(state.routing).rules,
-          groups: groupNodes(profile.sources),
-          routingData: state.routingData,
-        })
-        set(initial)
+        if (!saved) set(read(state))
+        if (!settled || applied) return
         // An update can change what is generated from the same saved state.
-        if (state.status === 'connecting' || state.status === 'disconnecting')
-          return
-        const file = runtime(initial)
-        if (file.configuration) await native('applyConfiguration', file)
+        applied = true
+        const file = saved && runtime(saved)
+        if (file?.configuration) await native('applyConfiguration', file)
       })
     return state
   }
@@ -110,41 +106,47 @@ export function createStore(native: typeof callNative) {
     })
   }
 
-  function connect(): Promise<void> {
+  // `selected` is the node on screen, which an edit that could not be saved has just changed back.
+  function connect(selected: string): Promise<void> {
     return enqueue(async () => {
-      const file = saved && runtime(saved)
-      if (file?.configuration) await native('connect', file)
+      if (saved?.selected !== selected)
+        throw new Error('刚才的修改没有保存，请重新选择节点。')
+      await native('connect', runtime(saved))
     })
   }
 
-  // Returns the source without the nodes the core refuses, and their names.
-  async function usable(source: Source): Promise<Source> {
-    const skipped: string[] = []
-    const nodes = orderedNodes(source)
-    let reason = ''
-    while (skipped.length < nodes.length) {
-      const next = skipped.length ? { ...source, skipped } : source
-      const [group] = groupNodes([next])
+  // Leaves out the nodes the core refuses, and returns their names with the source.
+  async function usable(source: Source): Promise<[Source, string[]]> {
+    const refused: string[] = []
+    let reason = '它们要经过的节点不在配置中。'
+    for (;;) {
+      const next = refused.length ? { ...source, skipped: refused } : source
+      const nodes = orderedNodes(next)
+      if (nodes.length === 0) break
+      // Numbered, so that no name can be mistaken for a part of the core's message.
+      const numbered = nodes.map((node, index) => ({
+        id: String(index),
+        key: '',
+        node,
+      }))
       const { error } = await native<{ error?: string }>('checkNodes', {
-        configuration: probeConfig([group]),
+        configuration: probeConfig([{ source: next, nodes: numbered }]),
       })
-      if (!error) return next
-      reason = error
-      const refused =
-        group.nodes[Number(error.match(/proxy (\d+): /)?.[1] ?? -1)] ??
-        group.nodes.find(({ id }) => error.includes(`proxy [${id}]`))
-      if (!refused) break
-      const unsupported = error.includes('unsupport proxy type')
-      for (const { node } of group.nodes)
-        if (
-          node === refused.node ||
-          (unsupported && node.type === refused.node.type)
-        )
-          skipped.push(node.name)
+      if (!error) {
+        const kept = new Set(nodes.map((node) => node.name))
+        const names = parseNodes(source.yaml).map((node) => node.name)
+        return [next, names.filter((name) => !kept.has(name))]
+      }
+      const [prefix = '', index, unsupported] =
+        error.match(/^.*?proxy \[?(\d+)\]?:? (unsupport proxy type)?/) ?? []
+      reason = error.slice(prefix.length - (unsupported?.length ?? 0))
+      const bad = nodes[Number(index)]
+      if (!bad) break
+      for (const node of nodes)
+        if (node === bad || (unsupported && node.type === bad.type))
+          refused.push(node.name)
     }
-    throw new Error(
-      `没有可用的节点：${reason.replace(/^.*parse config: (proxy \d+: )?/, '')}`,
-    )
+    throw new Error(`没有可用的节点：${reason}`)
   }
 
   // `id` updates that subscription; a new link is added, or updates the one with the same address.
@@ -152,8 +154,8 @@ export function createStore(native: typeof callNative) {
     const { content } = await native<{ content: string }>('fetchSubscription', {
       url,
     })
-    const { skipped } = await usable({
-      id: id ?? 'new',
+    const [{ skipped }, unusable] = await usable({
+      id: '',
       kind: 'subscription',
       name: '',
       yaml: content,
@@ -187,11 +189,11 @@ export function createStore(native: typeof callNative) {
             ],
       }
     })
-    return skipped ?? []
+    return unusable
   }
 
   async function addFile(name: string, yaml: string): Promise<string[]> {
-    const source = await usable({
+    const [source, unusable] = await usable({
       id: `file-${Date.now()}`,
       kind: 'file',
       name,
@@ -201,12 +203,12 @@ export function createStore(native: typeof callNative) {
       ...current,
       sources: [...current.sources, source],
     }))
-    return source.skipped ?? []
+    return unusable
   }
 
   async function addLinks(text: string): Promise<string[]> {
     const { nodes, skipped } = parseShareLinks(text)
-    const source = await usable(standaloneSource(nodes))
+    const [source, unusable] = await usable(standaloneSource(nodes))
     const added = orderedNodes(source)
     await change((current) => {
       const known = current.sources.find((item) => item.id === standalone)
@@ -221,10 +223,7 @@ export function createStore(native: typeof callNative) {
         selected: nodeId(standalone, added[0].name),
       }
     })
-    return [
-      ...skipped.map((scheme) => `${scheme} 链接`),
-      ...(source.skipped ?? []),
-    ]
+    return [...skipped.map((scheme) => `${scheme} 链接`), ...unusable]
   }
 
   return {
@@ -240,6 +239,17 @@ export function createStore(native: typeof callNative) {
     addFile,
     addLinks,
   }
+}
+
+function read(state: AppState): Saved {
+  const profile = normalizeProfile(state.profile) ?? { sources: [] }
+  return complete({
+    sources: profile.sources,
+    selected: profile.selected ?? legacySelection(profile),
+    rules: normalizeRouting(state.routing).rules,
+    groups: groupNodes(profile.sources),
+    routingData: state.routingData,
+  })
 }
 
 // A selection whose node is gone falls back to the first one.

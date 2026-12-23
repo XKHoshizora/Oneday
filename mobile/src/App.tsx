@@ -349,7 +349,7 @@ export function App() {
         return
       }
       if (!selected) return
-      await store.connect()
+      await store.connect(selected.id)
       setState((current) => ({ ...current, status: 'connecting' }))
     })
     setToggling(false)
@@ -589,10 +589,11 @@ export function App() {
                           style={{ '--i': Math.min(index, 8) } as CSSProperties}
                           disabled={locked}
                           onClick={() => {
-                            void edit((current) => ({
-                              ...current,
-                              selected: id,
-                            }))
+                            void edit((current) =>
+                              current.selected === id
+                                ? current
+                                : { ...current, selected: id },
+                            )
                             if (!checks[key]?.running) void testNodes([id])
                           }}
                         >
@@ -614,8 +615,8 @@ export function App() {
                               editSource(source.id, (item) =>
                                 moveNode(
                                   item,
-                                  nodes[from].node.name,
-                                  nodes[to].node.name,
+                                  nodes[from]?.node.name,
+                                  nodes[to]?.node.name,
                                 ),
                               ),
                             )
