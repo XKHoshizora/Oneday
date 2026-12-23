@@ -67,6 +67,7 @@ type RulesProps = {
   locked: boolean
   // Shown under the page title, where an error raised on this page can be seen.
   banner?: ReactNode
+  children?: ReactNode
 }
 
 export function Rules({
@@ -76,6 +77,7 @@ export function Rules({
   onError,
   locked,
   banner,
+  children,
 }: RulesProps) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [problem, setProblem] = useState('')
@@ -169,6 +171,7 @@ export function Rules({
         </button>
       </header>
       {banner}
+      {children}
       {routingData ? (
         <p className="rules-intro">
           中国大陆的网站和 IP 直连，局域网直连，其余经所选节点。

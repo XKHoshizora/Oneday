@@ -1,5 +1,6 @@
 import NetworkExtension
 import UIKit
+import UserNotifications
 import WebKit
 
 @MainActor
@@ -11,6 +12,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
     private let assets = AssetHandler()
     private var statusObserver: NSObjectProtocol?
     private var keyboardObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
     private var pageOffset: NSKeyValueObservation?
     private var lastStatus = NEVPNStatus.invalid
     private var routingData: String?
@@ -60,6 +62,14 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             guard let status = (note.object as? NEVPNConnection)?.status else { return }
             MainActor.assumeIsolated { self?.statusChanged(status) }
         }
+        foregroundObserver = NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            // The page shows what the extension reported.
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            Task { @MainActor in
+                await self?.loading?.value
+                await self?.tunnel.hurry()
+            }
+        }
     }
 
     // An undocked or floating keyboard covers nothing at the bottom of the page.
@@ -102,7 +112,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             // Until the saved VPN configuration loads, the status would read as disconnected.
             // Only a new page waits here; the status poll is answered while a change is still being applied.
             await loading?.value
-            var result: [String: Any] = ["status": tunnel.status, "tunnelAvailable": tunnel.isSupported]
+            var result: [String: Any] = ["status": tunnel.status, "tunnelAvailable": tunnel.isSupported, "protection": Protection.mode.rawValue]
             // A file that is not JSON is dropped: the page saves nothing before it has loaded, so it could never be replaced.
             if let data = try OnedayStore.read("profile.json"), let profile = try? JSONSerialization.jsonObject(with: data) { result["profile"] = profile }
             if let data = try OnedayStore.read("routing.json"), let routing = try? JSONSerialization.jsonObject(with: data) { result["routing"] = routing }
@@ -131,6 +141,12 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             return try await save(args, data, to: "routing.json", whileRunning: true)
         case "applyConfiguration":
             return try await save(args, whileRunning: true)
+        case "setProtection":
+            guard let mode = (args["mode"] as? String).flatMap(ProtectionMode.init) else { throw OnedayError.message("Invalid protection mode.") }
+            let saved = try await change { [tunnel] in try await tunnel.setProtection(mode) }
+            // iOS asks once; without permission the page alone tells about an outage.
+            if mode != .off { Task { try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) } }
+            return saved
         case "connect":
             let configuration = try Self.configuration(args)
             return try await change { [tunnel] in try await tunnel.connect(configuration: configuration) }

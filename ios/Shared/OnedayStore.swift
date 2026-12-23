@@ -27,9 +27,10 @@ enum OnedayStore {
         return try Data(contentsOf: url, options: .mappedIfSafe)
     }
 
-    static func write(_ data: Data, to file: String) throws {
+    /// `locked` files cannot be read between a restart of the phone and its first unlock.
+    static func write(_ data: Data, to file: String, locked: Bool = true) throws {
         let url = try directory.appendingPathComponent(file)
-        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try data.write(to: url, options: [.atomic, locked ? .completeFileProtectionUntilFirstUserAuthentication : .noFileProtection])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         var resource = URLResourceValues()
         resource.isExcludedFromBackup = true

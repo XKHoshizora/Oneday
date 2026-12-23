@@ -38,6 +38,7 @@ final class TunnelController {
 
     func traffic() async -> [String: Any] {
         guard let session = runningSession, let reply = try? await send(Data("traffic".utf8), to: session, within: 5) else { return [:] }
+        if let outage = reply["outage"] { return ["outage": outage] }
         var result: [String: Any] = ["up": reply["up"] as? Int ?? 0, "down": reply["down"] as? Int ?? 0, "checks": reply["checks"] as? [String: Any] ?? [:]]
         if let id = reply["session"] as? String { result["session"] = id }
         return result
@@ -62,7 +63,7 @@ final class TunnelController {
         let (replies, reply) = AsyncStream.makeStream(of: Data?.self)
         try session.sendProviderMessage(message) { reply.yield($0); reply.finish() }
         let limit = Task {
-            for _ in 0..<seconds { try await Task.sleep(for: .seconds(1)) }
+            for _ in 0..<seconds where [.connected, .reasserting].contains(session.status) { try await Task.sleep(for: .seconds(1)) }
             reply.finish()
         }
         defer { limit.cancel() }
@@ -88,6 +89,8 @@ final class TunnelController {
         manager.protocolConfiguration = proto
         manager.localizedDescription = "Oneday · 有朝"
         manager.isEnabled = true
+        // The extension switches it on once the connection works.
+        manager.isOnDemandEnabled = false
         try await manager.saveToPreferences()
         try await manager.loadFromPreferences()
         self.manager = manager
@@ -100,14 +103,17 @@ final class TunnelController {
     /// the system a tunnel to start with a node that is no longer saved.
     func save(_ data: Data? = nil, to file: String? = nil, configuration: String?, whileRunning: Bool) async throws {
         try await load()
-        guard canChangeProfile || whileRunning else { throw OnedayError.message("请先断开连接，再修改节点。") }
-        guard canChangeProfile || configuration != nil || file == nil else { throw OnedayError.message("当前连接的节点已不在列表中，请先断开连接。") }
+        let isOff = canChangeProfile
+        guard isOff || whileRunning else { throw OnedayError.message("请先断开连接，再修改节点。") }
+        guard isOff || configuration != nil || file == nil else { throw OnedayError.message("当前连接的节点已不在列表中，请先断开连接。") }
         var files = [(name: "runtime.yaml", data: configuration.map { Data($0.utf8) })]
         if let file { files.append((file, data)) }
         let changes = try files.map { (name: $0.name, old: try OnedayStore.read($0.name), new: $0.data) }.filter { $0.old != $0.new }
-        let reloads = !canChangeProfile && configuration != nil && changes.contains { $0.name == "runtime.yaml" }
+        let reloads = !isOff && configuration != nil && changes.contains { $0.name == "runtime.yaml" }
         let session = reloads ? runningSession : nil
         guard !reloads || session != nil else { throw OnedayError.message("VPN 正在连接或断开，请稍后再试。") }
+        // iOS is about to bring back a tunnel that was lost, and would do so with nodes that have never connected.
+        if file == "profile.json", !changes.isEmpty, isOff { Protection.disarm() }
 
         func put(_ data: Data?, in name: String) throws {
             if let data { try OnedayStore.write(data, to: name) } else { try OnedayStore.remove(name) }
@@ -129,5 +135,22 @@ final class TunnelController {
         }
     }
 
-    func disconnect() { manager?.connection.stopVPNTunnel() }
+    func setProtection(_ mode: ProtectionMode) async throws {
+        let previous = Protection.mode
+        try Protection.setMode(mode)
+        guard let session = runningSession, let reply = try? await send(Data("protection".utf8), to: session, within: 40), reply["ok"] as? Bool != true else { return }
+        try Protection.setMode(previous)
+        throw OnedayError.message("系统没有保存断线保护的设置，请再试一次。")
+    }
+
+    /// The user is looking, so a tunnel that waits to try again does so now.
+    func hurry() async {
+        guard Protection.mode != .off, let session = runningSession else { return }
+        _ = try? await send(Data("protection".utf8), to: session, within: 5)
+    }
+
+    func disconnect() {
+        Protection.disarm()
+        manager?.connection.stopVPNTunnel()
+    }
 }

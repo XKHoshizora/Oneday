@@ -15,6 +15,7 @@ import {
   type NodeResult,
   stages,
 } from './node-check'
+import { type Mode, type Outage, outageText } from './outage'
 import { Power } from './Power'
 import {
   type ClashNode,
@@ -23,6 +24,7 @@ import {
   probeConfig,
   type Source,
 } from './profile'
+import { Protection } from './Protection'
 import { Rules } from './Rules'
 import { Sheet } from './Sheet'
 import { createStore, editSource, type Saved, withoutNode } from './store'
@@ -117,6 +119,7 @@ export function App() {
   const [adding, setAdding] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [traffic, setTraffic] = useState({ up: 0, down: 0 })
+  const [outage, setOutage] = useState<Outage>()
   // By member key, so results stay with the settings they were measured with.
   const [results, setResults] = useState<Record<string, NodeResult>>({})
   const [session, setSession] = useState<string>()
@@ -131,7 +134,9 @@ export function App() {
     state.status === 'connecting' || state.status === 'disconnecting'
   const busy = pending > 0
   const locked = busy || connected || transition
-  const statusLabel = busy ? '请稍候' : statusText[state.status] || '未连接'
+  const down = connected ? outageText(outage, state.protection) : undefined
+  const statusLabel =
+    down?.status ?? (busy ? '请稍候' : statusText[state.status] || '未连接')
   const groups = saved?.groups ?? noGroups
   const members = groups.flatMap((group) => group.nodes)
   const selected = members.find(({ id }) => id === saved?.selected)
@@ -147,10 +152,12 @@ export function App() {
         down?: number
         session?: string
         checks?: Record<string, NodeResult>
+        outage?: Outage
       }>('getTraffic').catch(() => ({}) as Record<string, never>)
       if (!active) return
       setTraffic({ up: next.up ?? 0, down: next.down ?? 0 })
-      // A poll that got no reply says nothing about the session.
+      // A poll that got no reply says nothing about the session or an outage.
+      if (next.session || next.outage) setOutage(next.outage)
       if (next.session) {
         setSession(next.session)
         const reported = byKey(
@@ -168,6 +175,7 @@ export function App() {
       active = false
       window.clearInterval(timer)
       setTraffic({ up: 0, down: 0 })
+      setOutage(undefined)
     }
   }, [connected])
 
@@ -388,6 +396,16 @@ export function App() {
     else return edit(change)
   }
 
+  async function protect(mode: Mode) {
+    setError('')
+    try {
+      await callNative('setProtection', { mode })
+      setState((current) => ({ ...current, protection: mode }))
+    } catch (failure) {
+      setError(message(failure))
+    }
+  }
+
   async function toggle() {
     setToggling(true)
     await action(async () => {
@@ -530,15 +548,19 @@ export function App() {
             <section className="connection">
               <Verse />
               <Power
-                connected={connected}
-                pending={toggling || transition}
-                disabled={busy || transition || (!selected && !connected)}
+                connected={connected && !down}
+                pending={toggling || transition || Boolean(down)}
+                disabled={
+                  toggling || transition || (!connected && (busy || !selected))
+                }
                 rate={traffic.up + traffic.down}
                 label={connected ? '断开连接' : '连接 VPN'}
                 onToggle={toggle}
               />
               <div className="connection-status" role="status">
-                <span className={connected ? 'dot on' : 'dot'} />
+                <span
+                  className={`dot ${down ? 'waiting' : connected ? 'on' : ''}`}
+                />
                 <span key={statusLabel} className="status-text">
                   {statusLabel}
                 </span>
@@ -550,7 +572,24 @@ export function App() {
                   VPN 连接需在 iPhone 上验证
                 </p>
               )}
-              {connected && (
+              {down && (
+                <div className="check">
+                  <p>{down.detail}</p>
+                  {outage?.reason && (
+                    <p className="hint">原因：{outage.reason}</p>
+                  )}
+                  {down.disconnect && (
+                    <button
+                      className="text-button disconnect"
+                      disabled={toggling}
+                      onClick={() => void toggle()}
+                    >
+                      {down.disconnect}
+                    </button>
+                  )}
+                </div>
+              )}
+              {connected && !down && (
                 <>
                   <p className="speed">
                     <span>
@@ -573,7 +612,7 @@ export function App() {
                   )}
                 </>
               )}
-              {checkLine()}
+              {!down && checkLine()}
             </section>
 
             {banner(0)}
@@ -596,7 +635,9 @@ export function App() {
                   <span className="section-actions">
                     <button
                       className="text-button"
-                      disabled={busy || transition || checking}
+                      disabled={
+                        busy || transition || checking || Boolean(outage)
+                      }
                       onClick={() =>
                         void testNodes(members.map(({ id }) => id))
                       }
@@ -777,7 +818,11 @@ export function App() {
                 onError={setError}
                 locked={busy || transition}
                 banner={banner(1)}
-              />
+              >
+                {state.protection && (
+                  <Protection mode={state.protection} onSave={protect} />
+                )}
+              </Rules>
             ) : (
               <>
                 <header>
