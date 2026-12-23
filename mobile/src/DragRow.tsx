@@ -36,6 +36,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     target: number
     frame: number
   } | null>(null)
+  const releaseRef = useRef<(() => void) | null>(null)
   const suppressClickRef = useRef(false)
 
   function place(y: number) {
@@ -101,7 +102,7 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
     if (!state.active) return
     const row = rowRef.current
     const clear = () => {
-      for (const other of state.rows) other.style.transform = ''
+      for (const other of state.rows.splice(0)) other.style.transform = ''
     }
     row?.parentElement?.classList.remove('reordering')
     row?.classList.remove('lifting')
@@ -115,7 +116,8 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
         ? state.tops[state.target] + slot.offsetHeight - row.offsetHeight
         : state.tops[state.target]
     row.style.transform = `translateY(${top - state.tops[index]}px)`
-    // The rows hold their dropped places until the new order has rendered, so nothing jumps back.
+    // The rows hold their dropped places until the new order renders, or the move turns out to be none.
+    releaseRef.current = clear
     Promise.resolve(onMove(index, state.target)).finally(() =>
       requestAnimationFrame(clear),
     )
@@ -165,7 +167,10 @@ export function DragRow({ index, onMove, children }: DragRowProps) {
   }, [])
 
   // No touchend reaches a row that left the list, and one that changed place would drop by its old one.
-  const abandon = useEffectEvent(() => end(false))
+  const abandon = useEffectEvent(() => {
+    end(false)
+    releaseRef.current?.()
+  })
   useLayoutEffect(() => () => abandon(), [index])
 
   // iOS can take a held touch for its own gesture and never report the end of it. Leaving the app,
