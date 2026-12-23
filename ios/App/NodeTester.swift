@@ -19,7 +19,8 @@ final class NodeTester: @unchecked Sendable {
         return generation
     }
 
-    func test(configuration: String, names: [String]) async throws -> [String: [String: Any]] {
+    /// `stopped` when the batch was cancelled, also if every node had started by then.
+    func test(configuration: String, names: [String]) async throws -> [String: Any] {
         let started = currentGeneration
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
@@ -37,7 +38,7 @@ final class NodeTester: @unchecked Sendable {
         }.value
     }
 
-    private func run(configuration: String, names: [String], started: Int) throws -> [String: [String: Any]] {
+    private func run(configuration: String, names: [String], started: Int) throws -> [String: Any] {
         try setUp()
         var error: NSError?
         guard let service = ClashNewService(Platform(), &error) else { throw (error as Error?) ?? OnedayError.message("The node test core could not be created.") }
@@ -48,7 +49,7 @@ final class NodeTester: @unchecked Sendable {
         NodeProbe.run(names, concurrency: 8, shouldContinue: { [self] in currentGeneration == started }) { name, result in
             lock.lock(); results[name] = result; lock.unlock()
         }
-        return results
+        return ["results": results, "stopped": currentGeneration != started]
     }
 
     private func setUp() throws {

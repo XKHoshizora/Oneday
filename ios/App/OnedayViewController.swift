@@ -154,8 +154,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             case "connected", "reasserting":
                 return ["session": try await tunnel.test(names)]
             case "connecting", "disconnecting":
-                // The same answer as for a batch that a connection stopped.
-                return ["results": Dictionary(names.map { ($0, ["skipped": true]) }) { first, _ in first }]
+                return ["stopped": true]
             default:
                 var task = UIBackgroundTaskIdentifier.invalid
                 task = UIApplication.shared.beginBackgroundTask {
@@ -163,7 +162,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
                     task = .invalid
                 }
                 defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
-                return ["results": try await nodeTester.test(configuration: configuration, names: names)]
+                return try await nodeTester.test(configuration: configuration, names: names)
             }
         case "haptic":
             switch args["kind"] as? String {

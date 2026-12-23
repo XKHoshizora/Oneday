@@ -268,14 +268,23 @@ export function App() {
       while (rest.length > 0) {
         const batch = rest.slice(0, testBatch)
         // The app returns the results; a tunnel only says which session took the checks, and reports them later.
-        const { results: finished, session: taker } = await callNative<{
+        const reply = await callNative<{
           results?: Record<string, NodeResult>
           session?: string
+          stopped?: boolean
         }>('testNodes', { configuration, names: batch })
-        settle(byKey(tested, finished ?? all(batch, { running: true }), taker))
+        if (reply.session) setSession(reply.session)
+        const pending = reply.session ? { running: true } : { skipped: true }
+        settle(
+          byKey(
+            tested,
+            { ...all(batch, pending), ...reply.results },
+            reply.session,
+          ),
+        )
         rest = rest.slice(testBatch)
         // The app stops testing when the VPN connects.
-        if (Object.values(finished ?? {}).some(({ skipped }) => skipped)) {
+        if (reply.stopped) {
           settle(byKey(tested, all(rest, { skipped: true })))
           return
         }
