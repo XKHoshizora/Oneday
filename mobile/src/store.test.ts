@@ -3,11 +3,23 @@ import { describe, expect, it } from 'vitest'
 
 import type { callNative } from './bridge'
 import type { ClashNode } from './profile'
-import { createStore, editSource, withoutNode } from './store'
+import { createStore, editSource, type Saved, withoutNode } from './store'
 
 const node = (name: string, extra = '') =>
   `  - {name: ${name}, type: hysteria2, server: ${name.toLowerCase()}.example, port: 1${extra}}\n`
 const yaml = (...nodes: string[]) => `proxies:\n${nodes.join('')}`
+const excluded = (saved: Saved): Saved => ({
+  ...saved,
+  rules: [
+    {
+      id: 'r',
+      kind: 'domain',
+      value: 'example.org',
+      action: 'direct',
+      enabled: true,
+    },
+  ],
+})
 
 // Stands in for the app: keeps the files it is asked to write and answers like the core.
 function fakeNative(files: Record<string, unknown> = {}) {
@@ -48,7 +60,7 @@ function fakeNative(files: Record<string, unknown> = {}) {
     }
     if (method === 'saveProfile') files.profile = args.profile
     if (method === 'saveRouting') files.routing = args.routing
-    if ('configuration' in args) files.runtime = args.configuration
+    if (/^(save|apply|connect)/.test(method)) files.runtime = args.configuration
     return true
   }
   return {
@@ -192,23 +204,30 @@ describe('saved state', () => {
     const { store, fail } = await opened(['a', yaml(node('A'), node('B'))])
     fail.add('saveProfile')
     const failed = store.change((saved) => ({ ...saved, selected: 'a:B' }))
-    const later = store.change((saved) => ({
-      ...saved,
-      rules: [
-        {
-          id: 'r',
-          kind: 'domain',
-          value: 'example.org',
-          action: 'direct',
-          enabled: true,
-        },
-      ],
-    }))
+    const later = store.change(excluded)
     await expect(failed).rejects.toThrow()
     await later
     expect(store.get()).toMatchObject({ selected: 'a:A', rules: [{ id: 'r' }] })
-    await expect(store.connect('a:B')).rejects.toThrow('没有保存')
-    await store.connect('a:A')
+  })
+
+  it('connects only with the node and exceptions that were on screen', async () => {
+    const { store, fail, runtime } = await opened([
+      'a',
+      yaml(node('A'), node('B')),
+    ])
+    for (const [method, edit] of [
+      ['saveProfile', (saved: Saved) => ({ ...saved, selected: 'a:B' })],
+      ['saveRouting', excluded],
+    ] as const) {
+      fail.add(method)
+      store.change(edit).catch(() => {})
+      await Promise.resolve()
+      await expect(store.connect(store.get())).rejects.toThrow('已变化')
+      fail.clear()
+    }
+    await store.change(excluded)
+    await store.connect(store.get())
+    expect(runtime().rules[0]).toBe('DOMAIN,example.org,DIRECT')
   })
 
   it('brings the tunnel configuration up to date once a starting tunnel settles', async () => {
@@ -216,13 +235,28 @@ describe('saved state', () => {
       profile: {
         sources: [{ id: 'a', kind: 'file', name: 'a', yaml: yaml(node('A')) }],
       },
-      status: 'connecting',
     })
     const store = createStore(app.native)
     await store.load()
+    await store.apply('connecting')
     expect(app.files.runtime).toBeUndefined()
-    app.files.status = 'connected'
-    await store.load()
+    app.fail.add('applyConfiguration')
+    await expect(store.apply('connected')).rejects.toThrow()
+    app.fail.clear()
+    await store.apply('connected')
+    expect(app.files.runtime).toBeUndefined()
+    await store.apply('disconnected')
     expect(app.runtime()['proxy-groups'][0].proxies).toEqual(['a:A'])
+  })
+
+  it('removes a tunnel configuration left behind when no saved node can be used', async () => {
+    const { store, files } = await opened([
+      'a',
+      yaml(node('A', ', dialer-proxy: Group')),
+    ])
+    files.runtime = 'proxies: []'
+    await store.apply('disconnected')
+    expect(files.runtime).toBeUndefined()
+    expect(store.get()?.sources).toHaveLength(1)
   })
 })

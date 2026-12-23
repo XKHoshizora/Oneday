@@ -169,6 +169,9 @@ export function App() {
         if (next.lastError && next.lastError !== lastError)
           setError(next.lastError)
         lastError = next.lastError
+        store.apply(next.status).catch((failure) => {
+          if (active) setError(message(failure))
+        })
       } catch (failure) {
         if (active && first) setError(message(failure))
       }
@@ -349,7 +352,7 @@ export function App() {
         return
       }
       if (!selected) return
-      await store.connect(selected.id)
+      await store.connect(saved)
       setState((current) => ({ ...current, status: 'connecting' }))
     })
     setToggling(false)

@@ -35,8 +35,9 @@ const standalone = 'standalone'
 // the outcome of the one before it, so nothing that waits, such as a download, can write back an old copy.
 export function createStore(native: typeof callNative) {
   let saved: Saved | undefined
-  // Whether the tunnel's file matches `saved`; a tunnel that is starting or stopping can't take it yet.
+  // Whether the tunnel's file matches `saved`, and the status in which it was last brought up to date.
   let applied = false
+  let tried: string | undefined
   let queue: Promise<unknown> = Promise.resolve()
   const listeners = new Set<() => void>()
 
@@ -51,7 +52,7 @@ export function createStore(native: typeof callNative) {
     return result
   }
 
-  // Empty when there is no node to run.
+  // Empty when there is no node to run, which removes the tunnel's file.
   function runtime({ groups, selected, rules, routingData }: Saved) {
     if (selected === undefined) return {}
     const routing = { rules, chinaLists: Boolean(routingData) }
@@ -61,18 +62,22 @@ export function createStore(native: typeof callNative) {
   // Also the status poll. Until the saved state has been read, edits are refused rather than replace it.
   async function load(): Promise<AppState> {
     const state = await native<AppState>('getState')
-    const settled =
-      state.status !== 'connecting' && state.status !== 'disconnecting'
-    if (!saved || (settled && !applied))
-      await enqueue(async () => {
-        if (!saved) set(read(state))
-        if (!settled || applied) return
-        // An update can change what is generated from the same saved state.
-        applied = true
-        const file = saved && runtime(saved)
-        if (file?.configuration) await native('applyConfiguration', file)
-      })
+    if (!saved) set(read(state))
     return state
+  }
+
+  // An update can change what is generated from the same saved state, and older versions could leave a file
+  // that names a deleted node. A tunnel that is starting or stopping can't take it, so each status it
+  // settles in is another chance.
+  async function apply(status: string): Promise<void> {
+    if (applied || status === tried) return
+    tried = status
+    if (status === 'connecting' || status === 'disconnecting') return
+    await enqueue(async () => {
+      if (!saved || applied) return
+      await native('applyConfiguration', runtime(saved))
+      applied = true
+    })
   }
 
   function change(edit: (saved: Saved) => Saved): Promise<void> {
@@ -99,6 +104,7 @@ export function createStore(native: typeof callNative) {
             profile: { sources: next.sources, selected: next.selected },
             ...runtime(next),
           })
+        applied = true
       } catch (failure) {
         set(before)
         throw failure
@@ -106,12 +112,13 @@ export function createStore(native: typeof callNative) {
     })
   }
 
-  // `selected` is the node on screen, which an edit that could not be saved has just changed back.
-  function connect(selected: string): Promise<void> {
+  // `shown` is what was on screen. An edit still being saved then can have changed it since, or changed it
+  // back by failing.
+  function connect(shown: Saved | undefined): Promise<void> {
     return enqueue(async () => {
-      if (saved?.selected !== selected)
-        throw new Error('刚才的修改没有保存，请重新选择节点。')
-      await native('connect', runtime(saved))
+      if (saved?.selected !== shown?.selected || saved?.rules !== shown?.rules)
+        throw new Error('节点或分流已变化，请确认后再连接。')
+      if (saved) await native('connect', runtime(saved))
     })
   }
 
@@ -233,6 +240,7 @@ export function createStore(native: typeof callNative) {
       return () => void listeners.delete(listener)
     },
     load,
+    apply,
     change,
     connect,
     addSubscription: subscribe,
