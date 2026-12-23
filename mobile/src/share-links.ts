@@ -117,6 +117,8 @@ function vless(link: string): ClashNode {
     node['client-fingerprint'] = browsers.test(browser) ? browser : 'chrome'
     if (query.alpn) node.alpn = query.alpn.split(',')
     if (skipsVerify(query)) node['skip-cert-verify'] = true
+    // Xray has these only for TLS; REALITY authenticates the server with its public key.
+    if (security === 'tls') Object.assign(node, serverChecks(query, query.pcs))
   } else if (security !== 'none') {
     throw new Error(`暂不支持 ${security} 安全类型。`)
   }
@@ -277,8 +279,7 @@ function hysteria2(link: string): ClashNode {
     node.obfs = query.obfs
     if (query['obfs-password']) node['obfs-password'] = query['obfs-password']
   }
-  if (query.pinSHA256)
-    node.fingerprint = query.pinSHA256.replace(/:/g, '').toLowerCase()
+  Object.assign(node, serverChecks(query, query.pinSHA256))
   if (query.alpn) node.alpn = query.alpn.split(',')
   return node
 }
@@ -291,6 +292,44 @@ function skipsVerify(query: Record<string, string>) {
   return ['insecure', 'allowInsecure', 'allow_insecure'].some((key) =>
     isTrue(query[key]),
   )
+}
+
+// Certificate pin, certificate name and ECH, which both protocols share.
+function serverChecks(query: Record<string, string>, pin: string | undefined) {
+  const options: Record<string, unknown> = {}
+  if (pin) options.fingerprint = sha256Hex(only(pin, '证书指纹'))
+  if (query.vcn) options['name-cert-verify'] = only(query.vcn, '证书域名')
+  // Either the ECH config itself, or "name+https://dns" to look it up; mihomo uses its own DNS.
+  if (query.ech?.includes('://')) {
+    const name = query.ech.includes('+') ? query.ech.split('+')[0] : ''
+    options['ech-opts'] = {
+      enable: true,
+      ...(name ? { 'query-server-name': name } : {}),
+    }
+  } else if (query.ech) {
+    options['ech-opts'] = { enable: true, config: query.ech }
+  }
+  return options
+}
+
+// Links may list several accepted values where mihomo takes one.
+function only(list: string, label: string): string {
+  const values = list.split(',').filter((value) => value.trim())
+  if (values.length !== 1) throw new Error(`暂不支持指定多个${label}。`)
+  return values[0].trim()
+}
+
+// Generators write a SHA-256 as hex, with ":" or "-" between bytes, or as base64. mihomo reads
+// hex only, and for VLESS reports anything else when connecting instead of when loading.
+function sha256Hex(value: string): string {
+  const hex = value.replace(/[:-]/g, '').toLowerCase()
+  if (/^[\da-f]{64}$/.test(hex)) return hex
+  if (/^[\w+/-]{43}=?$/.test(value))
+    return Array.from(
+      atob(value.replace(/-/g, '+').replace(/_/g, '/')),
+      (byte) => byte.charCodeAt(0).toString(16).padStart(2, '0'),
+    ).join('')
+  throw new Error('证书指纹不是有效的 SHA-256 值。')
 }
 
 // URLSearchParams decodes "+" as a space, which would corrupt base64 values. Only the JSON in

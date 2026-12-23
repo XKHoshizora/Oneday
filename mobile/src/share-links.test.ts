@@ -135,14 +135,32 @@ describe('share link import', () => {
     ])
   })
 
-  it.each([['insecure=true', { 'skip-cert-verify': true }]])(
-    'maps hysteria2 %s',
-    (query, expected) => {
-      expect(
-        parseShareLinks(`hy2://fixture@node.example.net?${query}`).nodes[0],
-      ).toMatchObject(expected)
-    },
-  )
+  it.each([
+    ['insecure=true', { 'skip-cert-verify': true }],
+    [
+      `pinSHA256=${Array(32).fill('AB').join('-')}`,
+      { fingerprint: 'ab'.repeat(32) },
+    ],
+    [
+      'ech=AEX%2BDQBB&vcn=a.test',
+      {
+        'ech-opts': { enable: true, config: 'AEX+DQBB' },
+        'name-cert-verify': 'a.test',
+      },
+    ],
+  ])('maps hysteria2 %s', (query, expected) => {
+    expect(
+      parseShareLinks(`hy2://fixture@node.example.net?${query}`).nodes[0],
+    ).toMatchObject(expected)
+  })
+
+  it.each([
+    [`${plain}?security=tls&pcs=${'ab'.repeat(32)},${'cd'.repeat(32)}`, '指纹'],
+    [`${plain}?security=tls&pcs=abcd`, '指纹'],
+    [`${plain}?security=tls&vcn=a.test,b.test`, '证书域名'],
+  ])('refuses %s instead of dropping a setting', (link, message) => {
+    expect(() => parseShareLinks(link)).toThrow(message)
+  })
 
   it('splits pasted links, keeps spaced names and skips schemes it cannot map', () => {
     const { nodes, skipped } = parseShareLinks(
@@ -216,6 +234,18 @@ describe('share link import', () => {
     ['security=tls&fp=Firefox', { 'client-fingerprint': 'firefox' }],
     ['security=tls&fp=randomizednoalpn', { 'client-fingerprint': 'chrome' }],
     ['security=tls&allowInsecure=true', { 'skip-cert-verify': true }],
+    [
+      `security=tls&pcs=${encodeURIComponent(btoa('a'.repeat(32)))}&vcn=a.test`,
+      { fingerprint: '61'.repeat(32), 'name-cert-verify': 'a.test' },
+    ],
+    [
+      'security=tls&ech=AEX%2BDQBB',
+      { 'ech-opts': { enable: true, config: 'AEX+DQBB' } },
+    ],
+    [
+      'security=tls&ech=a.test%2Bhttps%3A%2F%2Fdns.example.net%2Fdns-query',
+      { 'ech-opts': { enable: true, 'query-server-name': 'a.test' } },
+    ],
   ])('maps vless %s', (query, expected) => {
     expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
       expected,
