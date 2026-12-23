@@ -59,6 +59,15 @@ function trimLink(chunk: string): string {
   return (space < 0 ? chunk : chunk.slice(0, space)).trim()
 }
 
+// mihomo's names for transports that links call something else. A plain "http" is HTTP/2, and
+// HTTPUpgrade is an option of the WebSocket transport.
+const transportNames = new Map([
+  ['raw', 'tcp'],
+  ['http', 'h2'],
+  ['httpupgrade', 'ws'],
+  ['splithttp', 'xhttp'],
+])
+
 function vless(link: string): ClashNode {
   const shadowrocket = link.match(shadowrocketPattern)
   let url: URL
@@ -81,7 +90,8 @@ function vless(link: string): ClashNode {
     throw new Error('vless:// 链接缺少用户 ID、服务器或端口。')
 
   const security = query.security || 'none'
-  const network = query.type || 'tcp'
+  const type = transportNames.get(query.type) ?? (query.type || 'tcp')
+  const network = type === 'tcp' && query.headerType === 'http' ? 'http' : type
   const node: ClashNode = {
     name: decode(url.hash.slice(1)) || query.remarks || `${server}:${port}`,
     type: 'vless',
@@ -119,9 +129,16 @@ function vless(link: string): ClashNode {
   }
 
   if (network === 'ws') {
+    const path = query.path || '/'
     node['ws-opts'] = {
-      path: query.path || '/',
+      path,
       ...(query.host ? { headers: { Host: query.host } } : {}),
+      ...(query.type === 'httpupgrade' ? httpUpgrade(path) : {}),
+    }
+  } else if (network === 'http') {
+    node['http-opts'] = {
+      path: (query.path || '/').split(','),
+      ...(query.host ? { headers: { Host: query.host.split(',') } } : {}),
     }
   } else if (network === 'grpc') {
     node['grpc-opts'] = { 'grpc-service-name': query.serviceName ?? '' }
@@ -138,6 +155,17 @@ function vless(link: string): ClashNode {
     throw new Error(`暂不支持 TCP 的 ${query.headerType} 伪装。`)
   }
   return node
+}
+
+// Over HTTPUpgrade, ?ed= only means not waiting for the reply. mihomo would move the first bytes
+// into a header, as it does for WebSocket, where Xray's HTTPUpgrade server never looks.
+function httpUpgrade(path: string) {
+  const plain = path.replace(/([?&])ed=\d*&?/, '$1').replace(/[?&]$/, '')
+  return {
+    path: plain,
+    'v2ray-http-upgrade': true,
+    'v2ray-http-upgrade-fast-open': plain !== path,
+  }
 }
 
 // Xray carries the less common XHTTP settings as JSON in `extra`, under its own key names.
@@ -208,6 +236,8 @@ function shadowrocketQuery(query: Record<string, string>) {
   const obfs = query.obfs || 'tcp'
   const network = obfs === 'websocket' ? 'ws' : obfs === 'none' ? 'tcp' : obfs
   const result: Record<string, string> = { ...query, type: network }
+  if (network === 'http')
+    Object.assign(result, { type: 'tcp', headerType: 'http' })
   if (/^(1|true)$/i.test(query.tls ?? ''))
     result.security = query.pbk ? 'reality' : 'tls'
   if (query.peer) result.sni = query.peer

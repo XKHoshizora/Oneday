@@ -13,6 +13,9 @@ import { mergeLinks, parseShareLinks } from './share-links'
 const reality =
   'vless://00000000-0000-4000-8000-000000000001@203.0.113.7:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.example.org&fp=chrome&pbk=test-Public_key&sid=0123456789abcdef&type=tcp&headerType=none&spx=%2F#%E8%8A%82%E7%82%B9-Reality'
 
+const plain =
+  'vless://00000000-0000-4000-8000-000000000001@node.example.net:443'
+
 describe('share link import', () => {
   it('maps a VLESS REALITY link to the outbound a Clash subscription would provide', () => {
     const yaml = nodesToYaml(parseShareLinks(reality).nodes)
@@ -161,6 +164,42 @@ describe('share link import', () => {
     expect(() =>
       parseShareLinks(reality.replace('type=tcp', 'type=kcp')),
     ).toThrow('kcp')
+  })
+
+  it.each([
+    // Transports go by several names: "http" is HTTP/2, or a disguise when it is a TCP header.
+    ['type=raw', { network: 'tcp' }],
+    ['type=splithttp&path=%2Fa', { network: 'xhttp' }],
+    [
+      'type=http&host=a.test&path=%2Fa',
+      { network: 'h2', 'h2-opts': { path: '/a', host: ['a.test'] } },
+    ],
+    [
+      'type=tcp&headerType=http&host=a.test,b.test&path=%2Fa',
+      {
+        network: 'http',
+        'http-opts': {
+          path: ['/a'],
+          headers: { Host: ['a.test', 'b.test'] },
+        },
+      },
+    ],
+    [
+      'type=httpupgrade&host=a.test&path=%2Fa%3Fed%3D2560',
+      {
+        network: 'ws',
+        'ws-opts': {
+          path: '/a',
+          headers: { Host: 'a.test' },
+          'v2ray-http-upgrade': true,
+          'v2ray-http-upgrade-fast-open': true,
+        },
+      },
+    ],
+  ])('maps vless %s', (query, expected) => {
+    expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
+      expected,
+    )
   })
 
   it('maps XHTTP path, host, mode and extra settings', () => {
