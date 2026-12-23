@@ -39,7 +39,13 @@ export function classifyFailure(message: string, type: string): Failure {
       title: '节点端口拒绝连接',
       hint: '检查端口，或确认节点服务在运行。',
     }
-  if (!request && /deadline exceeded|i\/o timeout|timed out/i.test(message))
+  // XHTTP reports its own time limit as a cancellation, and QUIC an idle connection.
+  if (
+    !request &&
+    /deadline exceeded|i\/o timeout|timed out|context canceled|no recent network activity/i.test(
+      message,
+    )
+  )
     return {
       stage: 'connect',
       short: '超时',
@@ -76,6 +82,13 @@ export function classifyFailure(message: string, type: string): Failure {
       short: '握手失败',
       title: 'TLS 握手失败',
       hint: '检查 SNI（服务器名称）。',
+    }
+  if (/xhttp .*bad status: 404/i.test(message))
+    return {
+      stage: 'request',
+      short: '路径不符',
+      title: '节点没有这个 XHTTP 路径',
+      hint: '检查路径（path）与节点是否一致。',
     }
   if (
     request &&

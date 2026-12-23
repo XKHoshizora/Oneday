@@ -22,6 +22,19 @@ const cases: [string, string, string, string][] = [
     '超时',
   ],
   [
+    '203.0.113.7:443 connect error: context canceled',
+    'vless',
+    'connect',
+    '超时',
+  ],
+  ['timeout: no recent network activity', 'hysteria2', 'connect', '超时'],
+  [
+    'Head "https://www.gstatic.com/generate_204": [readLoopPeekFailLocked: ]xhttp packet-up download bad status: 404 Not Found',
+    'vless',
+    'request',
+    '路径不符',
+  ],
+  [
     'node.example.com:443 connect error: REALITY authentication failed',
     'vless',
     'auth',
