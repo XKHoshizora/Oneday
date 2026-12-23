@@ -98,6 +98,7 @@ describe('share link import', () => {
         network: 'ws',
         tls: true,
         servername: 'cdn.example.net',
+        'client-fingerprint': 'chrome',
         'ws-opts': { path: '/ray', headers: { Host: 'cdn.example.net' } },
       },
       {
@@ -202,6 +203,9 @@ describe('share link import', () => {
       'type=ws&security=tls&sni=a.test',
       { 'ws-opts': { headers: { Host: 'a.test' } } },
     ],
+    // mihomo leaves uTLS out for an unknown name, and REALITY can't connect without it.
+    ['security=tls&fp=Firefox', { 'client-fingerprint': 'firefox' }],
+    ['security=tls&fp=randomizednoalpn', { 'client-fingerprint': 'chrome' }],
   ])('maps vless %s', (query, expected) => {
     expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
       expected,

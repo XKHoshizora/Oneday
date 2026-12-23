@@ -68,6 +68,11 @@ const transportNames = new Map([
   ['splithttp', 'xhttp'],
 ])
 
+// The browsers mihomo can imitate. Links default to chrome, and for a name outside this list
+// mihomo would silently fall back to its own TLS hello, which REALITY cannot use.
+const browsers =
+  /^(chrome|firefox|safari|ios|android|edge|360|qq|random|randomized|chrome120|firefox120|safari16)$/
+
 function vless(link: string): ClashNode {
   const shadowrocket = link.match(shadowrocketPattern)
   let url: URL
@@ -108,9 +113,8 @@ function vless(link: string): ClashNode {
   if (security === 'tls' || security === 'reality') {
     node.tls = true
     if (query.sni) node.servername = query.sni
-    // mihomo refuses REALITY without a uTLS fingerprint, and Shadowrocket links carry none.
-    if (query.fp || security === 'reality')
-      node['client-fingerprint'] = query.fp || 'chrome'
+    const browser = (query.fp ?? '').toLowerCase()
+    node['client-fingerprint'] = browsers.test(browser) ? browser : 'chrome'
     if (query.alpn) node.alpn = query.alpn.split(',')
     if (query.allowInsecure === '1' || query.insecure === '1')
       node['skip-cert-verify'] = true
