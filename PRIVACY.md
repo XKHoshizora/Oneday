@@ -131,7 +131,7 @@ with the VPN on or off.
 
 | Lookups | Resolvers | Sent |
 | --- | --- | --- |
-| Names on the China list, and names of direct connections | AliDNS `223.5.5.5`, DNSPod `1.12.12.12` | directly |
+| Names on the China list, unless your exceptions send them through the node, and names of direct connections | AliDNS `223.5.5.5`, DNSPod `1.12.12.12` | directly |
 | Node server names | AliDNS `223.5.5.5`, DNSPod `1.12.12.12`, Cloudflare `1.1.1.1` | directly |
 | All other names | Cloudflare `1.1.1.1`, Google `8.8.8.8` | through the selected node |
 

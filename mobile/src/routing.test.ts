@@ -102,6 +102,22 @@ describe('split routing', () => {
     expect(config.rules.join('\n')).not.toContain('disabled.example')
   })
 
+  it('looks up the domains of exceptions the way they connect, before the China list', () => {
+    const { dns } = runtime([
+      rule('suffix', 'aliyun.com', 'proxy'),
+      rule('domain', 'aliyun.com', 'direct'),
+      rule('suffix', 'mail.aliyun.com', 'direct'),
+      rule('suffix', 'disabled.example', 'proxy', false),
+    ])
+    // The core keeps the later of an exact domain and a suffix with the same name.
+    expect(Object.entries(dns['nameserver-policy'] as object)).toEqual([
+      ['+.aliyun.com', dns.nameserver],
+      ['+.mail.aliyun.com', dns['direct-nameserver']],
+      ['aliyun.com', dns['direct-nameserver']],
+      ['rule-set:cn-domain', dns['direct-nameserver']],
+    ])
+  })
+
   it('falls back to the node, never to direct, when the China lists are unavailable', () => {
     const config = runtime([rule('suffix', 'example.cn', 'direct')], false)
     expect(config).not.toHaveProperty('rule-providers')

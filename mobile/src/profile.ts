@@ -1,6 +1,6 @@
-import { CORE_SCHEMA, dump, load, mergeTag } from 'js-yaml'
+import { CORE_SCHEMA, dump, intCoreTag, load, mergeTag, strTag } from 'js-yaml'
 
-import { type CustomRule, ruleLines } from './routing'
+import { type CustomRule, domainPolicy, ruleLines } from './routing'
 
 export type ClashNode = Record<string, unknown> & {
   name: string
@@ -122,7 +122,12 @@ export function legacySelection(profile: Profile): string | undefined {
 }
 
 function dialerOf(node: ClashNode) {
-  return node['dialer-proxy'] as string | undefined
+  return text(node['dialer-proxy']) as string | undefined
+}
+
+// The core reads an unquoted number as text where it expects text.
+function text(value: unknown) {
+  return typeof value === 'number' ? String(value) : value
 }
 
 // A node can connect through another one of its source, or one of the core's own. If that one is missing,
@@ -177,7 +182,21 @@ export function nodesToYaml(nodes: ClashNode[]) {
 }
 
 // Subscriptions often share settings between nodes with `<<`, which the default schema leaves unmerged.
-const schema = CORE_SCHEMA.withTags(mergeTag)
+// subconverter writes passwords made of digits as `!<str> 123456`. Whole numbers that JavaScript would round,
+// such as long passwords without quotes, stay text.
+const schema = CORE_SCHEMA.withTags(
+  mergeTag,
+  { ...strTag, tagName: 'str' },
+  {
+    ...intCoreTag,
+    resolve: (source, explicit, tag) => {
+      const value = intCoreTag.resolve(source, explicit, tag)
+      return typeof value === 'number' && !Number.isSafeInteger(value)
+        ? source
+        : value
+    },
+  },
+)
 // The most the app hands to the core, so longer text could never be used.
 const maximumText = 4 * 1024 * 1024
 
@@ -191,7 +210,12 @@ export function parseNodes(yaml: string): ClashNode[] {
   if (!document || typeof document !== 'object' || Array.isArray(document))
     throw new Error('需要 Clash/Mihomo YAML 配置。')
   const proxies = (document as Record<string, unknown>).proxies
-  if (!Array.isArray(proxies) || proxies.length === 0)
+  if (
+    !Array.isArray(proxies) ||
+    proxies.every((value) =>
+      notNodes.has((value as ClashNode | null)?.type ?? ''),
+    )
+  )
     throw new Error(
       '配置中没有节点。当前原型需要包含 proxies 列表的 Clash 订阅。',
     )
@@ -203,6 +227,7 @@ export function parseNodes(yaml: string): ClashNode[] {
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('节点配置不完整。')
     const node = detach(value, budget, 0, new Set()) as ClashNode
+    node.name = text(node.name) as string
     if (
       typeof node.name !== 'string' ||
       !node.name ||
@@ -307,6 +332,12 @@ export function runtimeConfig(
   if (!nodes.some((node) => node.name === selected))
     throw new Error('请选择有效节点。')
   const { chinaLists } = routing
+  // Lookups outside the China list go through the selected node, so they are neither
+  // tampered with on the way nor answered with addresses meant for mainland users.
+  const proxiedDNS = [
+    `https://1.1.1.1/dns-query#${proxyGroup}`,
+    `https://8.8.8.8/dns-query#${proxyGroup}`,
+  ]
   // Keep each outbound intact: REALITY, TLS and Hysteria2 extensions are core-owned.
   return dump(
     {
@@ -331,14 +362,18 @@ export function runtimeConfig(
         'enhanced-mode': 'fake-ip',
         'fake-ip-range': '198.18.0.1/16',
         'default-nameserver': bootstrapDNS,
-        // Lookups outside the China list go through the selected node, so they are neither
-        // tampered with on the way nor answered with addresses meant for mainland users.
-        nameserver: [
-          `https://1.1.1.1/dns-query#${proxyGroup}`,
-          `https://8.8.8.8/dns-query#${proxyGroup}`,
-        ],
+        nameserver: proxiedDNS,
+        // The first match counts, so exceptions come before the China list.
         ...(chinaLists
-          ? { 'nameserver-policy': { 'rule-set:cn-domain': domesticDNS } }
+          ? {
+              'nameserver-policy': {
+                ...domainPolicy(routing.rules, {
+                  direct: domesticDNS,
+                  proxy: proxiedDNS,
+                }),
+                'rule-set:cn-domain': domesticDNS,
+              },
+            }
           : {}),
         // Node servers and direct connections resolve without the tunnel, so neither can loop.
         'proxy-server-nameserver': nodeServerDNS,

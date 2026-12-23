@@ -1,5 +1,4 @@
 import { type FormEvent, type ReactNode, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import {
   type CustomRule,
@@ -9,6 +8,7 @@ import {
   type RuleKind,
   sortRules,
 } from './routing'
+import { Sheet } from './Sheet'
 import { SwipeRow } from './SwipeRow'
 
 const kinds: {
@@ -85,7 +85,8 @@ export function Rules({
   // `onSave` queues behind this page's own saves, so only other work refuses a delete.
   const refusing = locked && !saving
 
-  function open(next: Draft) {
+  function open(opener: HTMLElement, next: Draft) {
+    opener.focus()
     setProblem('')
     setDraft(next)
   }
@@ -154,7 +155,13 @@ export function Rules({
           className="add-button"
           aria-label="添加例外规则"
           disabled={busy}
-          onClick={() => open({ kind: 'suffix', value: '', action: 'direct' })}
+          onClick={(event) =>
+            open(event.currentTarget, {
+              kind: 'suffix',
+              value: '',
+              action: 'direct',
+            })
+          }
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 5v14M5 12h14" />
@@ -183,6 +190,7 @@ export function Rules({
             <SwipeRow
               key={rule.id}
               label="删除"
+              name={rule.value}
               locked={refusing}
               onDelete={() =>
                 refusing
@@ -194,8 +202,8 @@ export function Rules({
                 <button
                   className="rule-main"
                   disabled={busy}
-                  onClick={() =>
-                    open({
+                  onClick={(event) =>
+                    open(event.currentTarget, {
                       id: rule.id,
                       kind: rule.kind,
                       value: rule.value,
@@ -241,116 +249,90 @@ export function Rules({
         {routingData && `分流数据 ${routingData}。`}
       </p>
 
-      {/* The sheet covers the whole screen, outside the horizontally scrolling pages. */}
-      {draft &&
-        createPortal(
-          <div
-            className="sheet-layer"
-            onClick={(event) => {
-              if (event.target === event.currentTarget && !saving)
-                setDraft(null)
-            }}
-          >
-            <section
-              className="sheet"
-              role="dialog"
-              aria-label={draft.id ? '编辑例外' : '添加例外'}
-            >
-              <span className="sheet-handle" aria-hidden="true" />
-              <h2>{draft.id ? '编辑例外' : '添加例外'}</h2>
-              <form className="rule-form" onSubmit={submit}>
-                <div
-                  className="segmented"
-                  role="radiogroup"
-                  aria-label="匹配方式"
-                >
-                  {kinds.map((item) => (
-                    <button
-                      key={item.kind}
-                      type="button"
-                      role="radio"
-                      aria-checked={draft.kind === item.kind}
-                      onClick={() => {
-                        setProblem('')
-                        setDraft({ ...draft, kind: item.kind })
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                <label className="sr-only" htmlFor="rule-value">
-                  {current.label}
-                </label>
-                <input
-                  id="rule-value"
-                  type="text"
-                  inputMode="url"
-                  placeholder={current.placeholder}
-                  value={draft.value}
-                  onChange={(event) => {
+      {draft && (
+        <Sheet
+          label={draft.id ? '编辑例外' : '添加例外'}
+          onClose={() => !saving && setDraft(null)}
+        >
+          <form className="rule-form" onSubmit={submit}>
+            <div className="segmented" role="radiogroup" aria-label="匹配方式">
+              {kinds.map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.kind === item.kind}
+                  onClick={() => {
                     setProblem('')
-                    setDraft({ ...draft, value: event.target.value })
+                    setDraft({ ...draft, kind: item.kind })
                   }}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  aria-invalid={problem ? true : undefined}
-                  aria-describedby="rule-hint"
-                />
-                <p id="rule-hint" className="muted rule-hint">
-                  {current.hint}
-                </p>
-                <div
-                  className="segmented"
-                  role="radiogroup"
-                  aria-label="连接方式"
                 >
-                  {actions.map((item) => (
-                    <button
-                      key={item.action}
-                      type="button"
-                      role="radio"
-                      aria-checked={draft.action === item.action}
-                      onClick={() =>
-                        setDraft({ ...draft, action: item.action })
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="muted rule-hint">代理使用当前选中的节点。</p>
-                {problem && (
-                  <p className="field-error" role="alert">
-                    {problem}
-                  </p>
-                )}
-                <div className="sheet-actions">
-                  {draft.id && (
-                    <button
-                      type="button"
-                      className="text-button danger-text"
-                      disabled={busy}
-                      onClick={() =>
-                        draft.id && void remove(draft.id, setProblem)
-                      }
-                    >
-                      删除
-                    </button>
-                  )}
-                  <button
-                    className="import-button"
-                    disabled={busy || !draft.value.trim()}
-                  >
-                    保存
-                  </button>
-                </div>
-              </form>
-            </section>
-          </div>,
-          document.body,
-        )}
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <label className="sr-only" htmlFor="rule-value">
+              {current.label}
+            </label>
+            <input
+              id="rule-value"
+              type="text"
+              inputMode="url"
+              placeholder={current.placeholder}
+              value={draft.value}
+              onChange={(event) => {
+                setProblem('')
+                setDraft({ ...draft, value: event.target.value })
+              }}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-invalid={problem ? true : undefined}
+              aria-describedby="rule-hint"
+            />
+            <p id="rule-hint" className="muted rule-hint">
+              {current.hint}
+            </p>
+            <div className="segmented" role="radiogroup" aria-label="连接方式">
+              {actions.map((item) => (
+                <button
+                  key={item.action}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.action === item.action}
+                  onClick={() => setDraft({ ...draft, action: item.action })}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <p className="muted rule-hint">代理使用当前选中的节点。</p>
+            {problem && (
+              <p className="field-error" role="alert">
+                {problem}
+              </p>
+            )}
+            <div className="sheet-actions">
+              {draft.id && (
+                <button
+                  type="button"
+                  className="text-button danger-text"
+                  disabled={busy}
+                  onClick={() => draft.id && void remove(draft.id, setProblem)}
+                >
+                  删除
+                </button>
+              )}
+              <button
+                className="import-button"
+                disabled={busy || !draft.value.trim()}
+              >
+                保存
+              </button>
+            </div>
+          </form>
+        </Sheet>
+      )}
     </>
   )
 }

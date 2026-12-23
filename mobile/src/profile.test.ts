@@ -96,6 +96,16 @@ describe('Clash subscription import', () => {
     expect(node).not.toHaveProperty('<<')
   })
 
+  it('reads numbers the way the core does, and passwords the way subconverter marks them', () => {
+    const yaml =
+      'proxies:\n  - {name: 11, type: trojan, server: example.com, port: 443, password: !<str> 0123}\n  - {name: Chained, type: trojan, server: example.com, port: 443, password: 12345678901234567, dialer-proxy: 11}\n'
+    const [{ nodes }] = groupNodes([file('a', yaml)])
+    expect(nodes.map(({ node }) => [node.name, node.password])).toEqual([
+      ['11', '0123'],
+      ['Chained', '12345678901234567'],
+    ])
+  })
+
   it('lists nodes with only a port range, but not entries that lead to no server', () => {
     const [{ nodes }] = groupNodes([
       {
