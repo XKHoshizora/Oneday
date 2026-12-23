@@ -50,3 +50,4 @@
 - Fix error messages that ran off the screen or covered the node list.
 - Fix a held node blinking instead of lifting off the list.
 - Tell VoiceOver which node is selected and what each delete button deletes, and keep it inside an open sheet.
+- Fix router pages and local names such as `nas.lan` not opening while connected. Domains set to direct in 「分流」 now use your network's own DNS, so a home server under your own domain opens too.
