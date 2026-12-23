@@ -322,7 +322,7 @@ export function App() {
     setURL('')
     setAdding(false)
     setRevision((value) => value + 1)
-    if (skipped.length > 0) setError(`已跳过暂不支持的 ${skipped.join('、')}。`)
+    if (skipped.length > 0) setError(`已跳过无法使用的 ${skipped.join('、')}。`)
   }
 
   async function importInput(input: string) {
