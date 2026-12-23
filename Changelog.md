@@ -33,6 +33,7 @@
 - Fix the page scrolling on by itself when the list changed while a node was being dragged.
 - Name the cause when a node check fails on a wrong XHTTP path or an unanswered connection.
 - Fix 「分流」 changes being refused while connected when the VPN is short of memory.
+- Fix the VPN following other 「分流」 rules than the app shows after a change was interrupted.
 - Fix node checks that never finish after the VPN is turned off and on again.
 - Fix the VPN error message coming back after it is closed, and not showing when the same error happens again.
 - Fix speed tests of more than 500 nodes, and show their results as they arrive.

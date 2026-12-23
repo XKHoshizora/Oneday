@@ -68,7 +68,7 @@ export function createStore(native: typeof callNative) {
 
   // An update can change what is generated from the same saved state, and older versions could leave a file
   // that names a deleted node. A tunnel that is starting or stopping can't take it, so each status it
-  // settles in is another chance.
+  // settles in is another chance. After a failed edit the tunnel may run either configuration.
   async function apply(status: string): Promise<void> {
     if (applied || status === tried) return
     tried = status
@@ -107,6 +107,8 @@ export function createStore(native: typeof callNative) {
         applied = true
       } catch (failure) {
         set(before)
+        applied = false
+        tried = undefined
         throw failure
       }
     })
@@ -157,7 +159,10 @@ export function createStore(native: typeof callNative) {
   }
 
   // `id` updates that subscription; a new link is added, or updates the one with the same address.
-  async function subscribe(url: string, id?: string): Promise<string[]> {
+  async function subscribe(
+    url: string,
+    id = saved?.sources.find((source) => source.url === url)?.id,
+  ): Promise<string[]> {
     const { content } = await native<{ content: string }>('fetchSubscription', {
       url,
     })

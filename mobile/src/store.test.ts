@@ -128,9 +128,12 @@ describe('saved state', () => {
     await update
     expect(store.get()?.groups.map(({ nodes }) => nodes.length)).toEqual([2])
 
-    const again = store.addSubscription('https://a.example/', 'a')
+    const again = [
+      store.addSubscription('https://a.example/', 'a'),
+      store.addSubscription('https://a.example/'),
+    ]
     await store.change((saved) => ({ ...saved, sources: [] }))
-    await again
+    await Promise.all(again)
     expect(store.get()?.sources).toEqual([])
   })
 
@@ -247,6 +250,16 @@ describe('saved state', () => {
     expect(app.files.runtime).toBeUndefined()
     await store.apply('disconnected')
     expect(app.runtime()['proxy-groups'][0].proxies).toEqual(['a:A'])
+  })
+
+  it('checks what the tunnel runs again after an edit it did not confirm', async () => {
+    const { store, fail, files, runtime } = await opened(['a', yaml(node('A'))])
+    await store.apply('connected')
+    fail.add('saveRouting')
+    await expect(store.change(excluded)).rejects.toThrow()
+    files.runtime = undefined
+    await store.apply('connected')
+    expect(runtime()['proxy-groups'][0].proxies).toEqual(['a:A'])
   })
 
   it('removes a tunnel configuration left behind when no saved node can be used', async () => {

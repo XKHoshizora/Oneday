@@ -37,8 +37,7 @@ final class TunnelController {
     var connectedAt: Date? { manager?.connection.status == .connected ? manager?.connection.connectedDate : nil }
 
     func traffic() async -> [String: Any] {
-        guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected,
-              let reply = try? await send(Data("traffic".utf8), to: session, within: 5) else { return [:] }
+        guard let session = runningSession, let reply = try? await send(Data("traffic".utf8), to: session, within: 5) else { return [:] }
         var result: [String: Any] = ["up": reply["up"] as? Int ?? 0, "down": reply["down"] as? Int ?? 0, "checks": reply["checks"] as? [String: Any] ?? [:]]
         if let id = reply["session"] as? String { result["session"] = id }
         return result
@@ -99,15 +98,19 @@ final class TunnelController {
     /// Replaces a saved file and the runtime.yaml generated from it as one change; nil removes a file. What waits or can be
     /// refused comes first and the files follow without a wait between them, so the app ending on the way cannot leave
     /// the system a tunnel to start with a node that is no longer saved.
+    ///
+    /// A running tunnel is always asked to reload, as an unchanged file does not mean that it runs that configuration: the app
+    /// may have ended before it asked, or an earlier request got no answer. It does nothing if there is nothing to change.
     func save(_ data: Data? = nil, to file: String? = nil, configuration: String?, whileRunning: Bool) async throws {
         try await load()
         guard canChangeProfile || whileRunning else { throw OnedayError.message("请先断开连接，再修改节点。") }
         var files = [(name: "runtime.yaml", data: configuration.map { Data($0.utf8) })]
         if let file { files.append((file, data)) }
         let changes = try files.map { (name: $0.name, old: try OnedayStore.read($0.name), new: $0.data) }.filter { $0.old != $0.new }
-        let reloads = !canChangeProfile && configuration != nil && changes.contains { $0.name == "runtime.yaml" }
-        let session = reloads ? runningSession : nil
-        guard !reloads || session != nil else { throw OnedayError.message("VPN 正在连接或断开，请稍后再试。") }
+        let session = configuration == nil ? nil : runningSession
+        guard canChangeProfile || configuration == nil || session != nil || !changes.contains(where: { $0.name == "runtime.yaml" }) else {
+            throw OnedayError.message("VPN 正在连接或断开，请稍后再试。")
+        }
 
         func put(_ data: Data?, in name: String) throws {
             if let data { try OnedayStore.write(data, to: name) } else { try OnedayStore.remove(name) }
@@ -125,9 +128,6 @@ final class TunnelController {
         let reply = try? await send(Data("reload".utf8), to: session, within: 40)
         guard reply?["ok"] as? Bool == true else {
             undo()
-            // Without an answer the core may run either configuration. The extension takes messages in order and reads the
-            // file for each, so one more reload leaves it with the configuration that stays saved.
-            if reply == nil { try? session.sendProviderMessage(Data("reload".utf8), responseHandler: nil) }
             throw OnedayError.message("新规则未能应用到当前连接：\(reply?["error"] as? String ?? "VPN 没有响应")")
         }
     }
