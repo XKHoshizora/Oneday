@@ -4,6 +4,7 @@ import Foundation
 /// Tests nodes with the app's own copy of the core, for when the VPN extension is not running.
 final class NodeTester: @unchecked Sendable {
     private let queue = DispatchQueue(label: "oneday.node-tester")
+    private let setUpLock = NSLock()
     private var isSetUp = false
     private let generationLock = NSLock()
     private var generation = 0
@@ -27,6 +28,15 @@ final class NodeTester: @unchecked Sendable {
         }
     }
 
+    /// Why the core refuses a configuration, or nil. It only parses, so it need not wait for a running batch.
+    func check(_ configuration: String) async throws -> String? {
+        try await Task.detached { [self] in
+            try setUp()
+            var error: NSError?
+            return ClashCheckConfig(configuration, &error) ? nil : error?.localizedDescription ?? "unknown"
+        }.value
+    }
+
     private func run(configuration: String, names: [String], started: Int) throws -> [String: [String: Any]] {
         try setUp()
         var error: NSError?
@@ -42,6 +52,7 @@ final class NodeTester: @unchecked Sendable {
     }
 
     private func setUp() throws {
+        setUpLock.lock(); defer { setUpLock.unlock() }
         guard !isSetUp else { return }
         let base = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("OnedayCore")
         for name in ["working", "temp"] {

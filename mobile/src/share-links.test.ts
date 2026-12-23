@@ -1,7 +1,13 @@
 import { load } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
-import { nodesToYaml, parseNodes, runtimeConfig } from './profile'
+import {
+  nodesToYaml,
+  parseNodes,
+  runtimeConfig,
+  groupNodes,
+  type Source,
+} from './profile'
 import { mergeLinks, parseShareLinks } from './share-links'
 
 const reality =
@@ -30,13 +36,24 @@ describe('share link import', () => {
         },
       },
     ])
+    const source: Source = {
+      id: 'standalone',
+      kind: 'standalone',
+      name: '',
+      yaml,
+    }
     const runtime = load(
-      runtimeConfig(parseNodes(yaml), '节点-Reality', {
+      runtimeConfig(groupNodes([source]), 'standalone:节点-Reality', {
         rules: [],
         chinaLists: true,
       }),
     ) as { proxies: unknown }
-    expect(runtime.proxies).toEqual(parseNodes(yaml))
+    expect(runtime.proxies).toEqual(
+      parseNodes(yaml).map((node) => ({
+        ...node,
+        name: `standalone:${node.name}`,
+      })),
+    )
   })
 
   it('reads the links Shadowrocket shares, with base64 addresses and its own keys', () => {

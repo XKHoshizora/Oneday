@@ -97,8 +97,8 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             // Until the saved VPN configuration loads, the status would read as disconnected.
             await loading?.value
             var result: [String: Any] = ["status": tunnel.status, "tunnelAvailable": tunnel.isSupported]
-            if let data = try OnedayStore.read("profile.json") { result["profile"] = try JSONSerialization.jsonObject(with: data) }
-            // Unreadable exceptions are dropped rather than keeping the saved nodes from loading.
+            // A file that is not JSON is dropped: the page saves nothing before it has loaded, so it could never be replaced.
+            if let data = try OnedayStore.read("profile.json"), let profile = try? JSONSerialization.jsonObject(with: data) { result["profile"] = profile }
             if let data = try OnedayStore.read("routing.json"), let routing = try? JSONSerialization.jsonObject(with: data) { result["routing"] = routing }
             if let routingData { result["routingData"] = routingData }
             if let date = tunnel.connectedAt { result["connectedAt"] = date.timeIntervalSince1970 * 1000 }
@@ -110,12 +110,12 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
         case "saveProfile":
             guard tunnel.canChangeProfile, let profile = args["profile"] as? [String: Any], let sources = profile["sources"] as? [[String: Any]],
                   !sources.isEmpty, sources.allSatisfy({ ($0["yaml"] as? String)?.isEmpty == false }) else {
-                throw OnedayError.message("Disconnect first and import a valid profile.")
+                throw OnedayError.message("请先断开连接，再修改节点。")
             }
             let data = try JSONSerialization.data(withJSONObject: profile)
             // Each source is capped when imported; this bounds several of them together.
-            guard data.count <= SubscriptionClient.maximumBytes * 2 else { throw OnedayError.message("Saved nodes would exceed 8 MB.") }
-            try OnedayStore.write(data, to: "profile.json")
+            guard data.count <= SubscriptionClient.maximumBytes * 2 else { throw OnedayError.message("保存的节点超过 8 MB。") }
+            try await save(data, to: "profile.json", args)
             return true
         case "saveRouting":
             guard let routing = args["routing"] as? [String: Any], let rules = routing["rules"] as? [[String: Any]], rules.count <= 300 else {
@@ -123,14 +123,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             }
             let data = try JSONSerialization.data(withJSONObject: routing)
             guard data.count <= 256 * 1024 else { throw OnedayError.message("Routing rules would exceed 256 KB.") }
-            let previous = try OnedayStore.read("routing.json")
-            try OnedayStore.write(data, to: "routing.json")
-            do {
-                if args["configuration"] != nil { try await tunnel.apply(configuration: Self.configuration(args)) }
-            } catch {
-                if let previous { try? OnedayStore.write(previous, to: "routing.json") } else { try? OnedayStore.remove("routing.json") }
-                throw error
-            }
+            try await save(data, to: "routing.json", args)
             return true
         case "applyConfiguration":
             try await tunnel.apply(configuration: Self.configuration(args))
@@ -143,6 +136,10 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             try OnedayStore.remove("profile.json")
             try OnedayStore.remove("runtime.yaml")
             return true
+        case "checkNodes":
+            let configuration = try Self.configuration(args)
+            guard let error = try await nodeTester.check(configuration) else { return [String: Any]() }
+            return ["error": error]
         case "scanCode":
             // A second tap while the scanner is up would otherwise leave its call unanswered.
             guard presentedViewController == nil else { return [String: Any]() }
@@ -181,9 +178,22 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
         }
     }
 
+    /// The saved files and the tunnel's runtime.yaml describe one state, so a file whose configuration
+    /// can't be applied is put back. Without a configuration there is no node left for the tunnel to start.
+    private func save(_ data: Data, to file: String, _ args: [String: Any]) async throws {
+        let previous = try OnedayStore.read(file)
+        try OnedayStore.write(data, to: file)
+        do {
+            if args["configuration"] == nil { try OnedayStore.remove("runtime.yaml") } else { try await tunnel.apply(configuration: Self.configuration(args)) }
+        } catch {
+            if let previous { try? OnedayStore.write(previous, to: file) } else { try? OnedayStore.remove(file) }
+            throw error
+        }
+    }
+
     private static func configuration(_ args: [String: Any]) throws -> String {
         guard let configuration = args["configuration"] as? String, configuration.utf8.count <= SubscriptionClient.maximumBytes else {
-            throw OnedayError.message("Missing or oversized VPN configuration.")
+            throw OnedayError.message("节点太多，配置超过 4 MB，VPN 无法使用。")
         }
         return configuration
     }

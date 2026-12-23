@@ -1,7 +1,12 @@
 import { load } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
-import { normalizeProfile, parseNodes, runtimeConfig } from './profile'
+import {
+  groupNodes,
+  legacySelection,
+  normalizeProfile,
+  runtimeConfig,
+} from './profile'
 import {
   type CustomRule,
   normalizeRouting,
@@ -9,9 +14,14 @@ import {
   ruleLines,
 } from './routing'
 
-const nodes = parseNodes(`proxies:
-  - {name: Hy2, type: hysteria2, server: example.net, port: 8443, password: fixture-password}
-`)
+const groups = groupNodes([
+  {
+    id: 'a',
+    kind: 'file',
+    name: 'a',
+    yaml: 'proxies:\n  - {name: Hy2, type: hysteria2, server: example.net, port: 8443, password: fixture-password}\n',
+  },
+])
 
 type Runtime = {
   dns: Record<string, unknown>
@@ -20,7 +30,7 @@ type Runtime = {
 }
 
 function runtime(rules: CustomRule[], chinaLists = true) {
-  return load(runtimeConfig(nodes, 'Hy2', { rules, chinaLists })) as Runtime
+  return load(runtimeConfig(groups, 'a:Hy2', { rules, chinaLists })) as Runtime
 }
 
 function rule(
@@ -190,13 +200,13 @@ describe('saved exceptions', () => {
     const routing = normalizeRouting(undefined)
     expect(routing).toEqual({ rules: [] })
     const config = load(
-      runtimeConfig(parseNodes(saved!.sources[0].yaml), saved!.selectedNode!, {
+      runtimeConfig(groupNodes(saved!.sources), legacySelection(saved!)!, {
         ...routing,
         chinaLists: true,
       }),
     ) as Runtime & { 'proxy-groups': unknown }
     expect(config['proxy-groups']).toEqual([
-      { name: 'Oneday', type: 'select', proxies: ['Hy2'] },
+      { name: 'Oneday', type: 'select', proxies: ['subscription-1:Hy2'] },
     ])
     expect(config.rules).toContain('RULE-SET,cn-ip,DIRECT')
   })
