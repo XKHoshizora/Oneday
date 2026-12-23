@@ -121,17 +121,16 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             let data = try JSONSerialization.data(withJSONObject: profile)
             // Each source is capped when imported; this bounds several of them together.
             guard data.count <= SubscriptionClient.maximumBytes * 2 else { throw OnedayError.message("保存的节点超过 8 MB。") }
-            return try await save(data, to: "profile.json", args, whileRunning: false)
+            return try await save(args, data, to: "profile.json", whileRunning: false)
         case "saveRouting":
             guard let routing = args["routing"] as? [String: Any], let rules = routing["rules"] as? [[String: Any]], rules.count <= 300 else {
                 throw OnedayError.message("Invalid routing rules.")
             }
             let data = try JSONSerialization.data(withJSONObject: routing)
             guard data.count <= 256 * 1024 else { throw OnedayError.message("Routing rules would exceed 256 KB.") }
-            return try await save(data, to: "routing.json", args, whileRunning: true)
+            return try await save(args, data, to: "routing.json", whileRunning: true)
         case "applyConfiguration":
-            let configuration = try Self.configuration(args)
-            return try await change { [tunnel] in try await tunnel.save(configuration: configuration, whileRunning: true) }
+            return try await save(args, whileRunning: true)
         case "connect":
             let configuration = try Self.configuration(args)
             return try await change { [tunnel] in try await tunnel.connect(configuration: configuration) }
@@ -179,7 +178,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
     }
 
     /// Without a configuration there is no node left for the tunnel to start.
-    private func save(_ data: Data, to file: String, _ args: [String: Any], whileRunning: Bool) async throws -> Bool {
+    private func save(_ args: [String: Any], _ data: Data? = nil, to file: String? = nil, whileRunning: Bool) async throws -> Bool {
         let configuration = args["configuration"] == nil ? nil : try Self.configuration(args)
         return try await change { [tunnel] in try await tunnel.save(data, to: file, configuration: configuration, whileRunning: whileRunning) }
     }
