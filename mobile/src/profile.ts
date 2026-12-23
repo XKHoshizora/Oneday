@@ -5,8 +5,6 @@ import { type CustomRule, ruleLines } from './routing'
 export type ClashNode = Record<string, unknown> & {
   name: string
   type: string
-  server: string
-  port: number
 }
 export type Source = {
   id: string
@@ -138,12 +136,16 @@ function connectable(nodes: ClashNode[], builtin: string[]): ClashNode[] {
   return kept.length === nodes.length ? nodes : connectable(kept, builtin)
 }
 
+// Entries of `proxies` that lead to no server. The VPN would show as connected while traffic goes out
+// directly or nowhere.
+const notNodes = new Set(['direct', 'dns', 'reject', 'rematch'])
+
 // Nodes the saved order doesn't name, such as ones a subscription added, keep their place after it.
 export function orderedNodes(source: Source): ClashNode[] {
   const skipped = new Set(source.skipped)
   const all = parseNodes(source.yaml)
   const nodes = connectable(
-    all.filter((node) => !skipped.has(node.name)),
+    all.filter((node) => !skipped.has(node.name) && !notNodes.has(node.type)),
     // In a source with a node of that name, it means the node, also when the core refuses it.
     all.some((node) => node.name === 'DIRECT') ? [] : ['DIRECT'],
   )
@@ -204,13 +206,9 @@ export function parseNodes(yaml: string): ClashNode[] {
     if (
       typeof node.name !== 'string' ||
       !node.name ||
-      typeof node.type !== 'string' ||
-      typeof node.server !== 'string' ||
-      !Number.isInteger(node.port) ||
-      node.port < 1 ||
-      node.port > 65535
+      typeof node.type !== 'string'
     )
-      throw new Error('节点缺少有效的名称、协议、服务器或端口。')
+      throw new Error('节点缺少有效的名称或协议。')
     if (names.has(node.name)) throw new Error('配置中存在重复的节点名称。')
     names.add(node.name)
     return node

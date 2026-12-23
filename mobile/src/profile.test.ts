@@ -96,6 +96,18 @@ describe('Clash subscription import', () => {
     expect(node).not.toHaveProperty('<<')
   })
 
+  it('lists nodes with only a port range, but not entries that lead to no server', () => {
+    const [{ nodes }] = groupNodes([
+      {
+        id: 'a',
+        kind: 'file',
+        name: 'a',
+        yaml: 'proxies:\n  - {name: Direct, type: direct}\n  - {name: Hop, type: hysteria2, server: example.com, ports: 1-9}\n',
+      },
+    ])
+    expect(nodes.map(({ node }) => node.name)).toEqual(['Hop'])
+  })
+
   it('migrates single-source profiles and the selection older versions saved by shown name', () => {
     const links = normalizeProfile({ name: '节点链接', yaml: fixture })
     const subscription = normalizeProfile({
