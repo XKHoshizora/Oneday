@@ -131,7 +131,7 @@ apply while the VPN is on.
 
 | Lookups | Resolvers | Sent |
 | --- | --- | --- |
-| Names without a dot, names ending in `.lan`, `.home` and other private suffixes, settings pages of common routers, and domains you set to direct | The DNS servers of the network you are on | directly, usually unencrypted |
+| Names without a dot, names ending in `.lan`, `.home` and other private suffixes, and settings pages of common routers, unless your exceptions send them through the node; domains you set to direct | The DNS servers of the network you are on | directly, usually unencrypted |
 | Other names on the China list, unless your exceptions send them through the node, and names of other direct connections | AliDNS `223.5.5.5`, DNSPod `1.12.12.12` | directly |
 | Node server names | AliDNS `223.5.5.5`, DNSPod `1.12.12.12`, Cloudflare `1.1.1.1` | directly |
 | All other names | Cloudflare `1.1.1.1`, Google `8.8.8.8` | through the selected node |

@@ -235,7 +235,7 @@ export function ruleLines(rules: CustomRule[], proxy: string) {
 
 // Names that only the local network can answer: single labels, the suffixes private networks use, none of
 // which exists in public DNS (RFC 6762, appendix G, and RFC 8375), and the settings pages of routers.
-export const localDomains = [
+const localDomains = [
   '*',
   '+.corp',
   '+.home',
@@ -267,19 +267,29 @@ export const localDomains = [
   'tplogin.cn',
 ]
 
-// Resolvers for the domains of exceptions, in the form the core's DNS settings use. The core takes the
-// most specific entry, and of an exact domain and a suffix with the same name the later one.
+// Resolvers for local names and the domains of exceptions, in the form the core's DNS settings use. The core
+// takes the most specific entry, and of an exact domain and a suffix with the same name the later one, so a
+// local name under a suffix exception is left to the exception.
 export function domainPolicy(
   rules: CustomRule[],
   resolvers: Record<CustomRule['action'], string[]>,
 ) {
-  return Object.fromEntries(
-    sortRules(rules)
-      .filter(({ enabled, kind }) => enabled && kind !== 'ip')
-      .reverse()
-      .map(({ kind, value, action }) => [
-        kind === 'suffix' ? `+.${value}` : value,
-        resolvers[action],
-      ]),
+  const domains = sortRules(rules)
+    .filter(({ enabled, kind }) => enabled && kind !== 'ip')
+    .reverse()
+  const local = localDomains.filter(
+    (name) =>
+      !domains.some(
+        ({ kind, value }) =>
+          kind === 'suffix' &&
+          `.${name.replace('+.', '')}`.endsWith(`.${value}`),
+      ),
   )
+  return Object.fromEntries([
+    ...local.map((name) => [name, resolvers.direct]),
+    ...domains.map(({ kind, value, action }) => [
+      kind === 'suffix' ? `+.${value}` : value,
+      resolvers[action],
+    ]),
+  ])
 }

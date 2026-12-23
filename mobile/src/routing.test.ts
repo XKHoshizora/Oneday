@@ -9,7 +9,6 @@ import {
 } from './profile'
 import {
   type CustomRule,
-  localDomains,
   normalizeRouting,
   parseRuleValue,
   ruleLines,
@@ -115,18 +114,20 @@ describe('split routing', () => {
       rule('domain', 'aliyun.com', 'direct'),
       rule('suffix', 'mail.aliyun.com', 'direct'),
       rule('suffix', 'disabled.example', 'proxy', false),
+      rule('suffix', 'routerlogin.com', 'proxy'),
     ])
     // The core keeps the later of an exact domain and a suffix with the same name.
     expect(
-      Object.entries(dns['nameserver-policy'] as object).slice(
-        localDomains.length,
-      ),
+      Object.entries(dns['nameserver-policy'] as object).slice(-5),
     ).toEqual([
+      ['+.routerlogin.com', dns.nameserver],
       ['+.aliyun.com', dns.nameserver],
       ['+.mail.aliyun.com', ['system']],
       ['aliyun.com', ['system']],
       ['rule-set:cn-domain', dns['direct-nameserver']],
     ])
+    // The core would prefer a more specific entry of the local names to the exception.
+    expect(dns['nameserver-policy']).not.toHaveProperty(['www.routerlogin.com'])
   })
 
   it('falls back to the node, never to direct, when the China lists are unavailable', () => {
