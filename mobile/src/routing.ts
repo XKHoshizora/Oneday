@@ -233,6 +233,40 @@ export function ruleLines(rules: CustomRule[], proxy: string) {
     })
 }
 
+// Names that only the local network can answer: single labels, the suffixes private networks use, none of
+// which exists in public DNS (RFC 6762, appendix G, and RFC 8375), and the settings pages of routers.
+export const localDomains = [
+  '*',
+  '+.corp',
+  '+.home',
+  '+.home.arpa',
+  '+.internal',
+  '+.intranet',
+  '+.lan',
+  '+.localdomain',
+  '+.private',
+  '+.setup',
+  '+.fritz.box',
+  '+.hiwifi.com',
+  '+.leike.cc',
+  '+.my.router',
+  '+.peiluyou.com',
+  '+.phicomm.me',
+  '+.router.ctc',
+  '+.tendawifi.com',
+  '+.tplinkwifi.net',
+  'asusrouter.com',
+  'www.asusrouter.com',
+  'router.asus.com',
+  'miwifi.com',
+  'www.miwifi.com',
+  'routerlogin.com',
+  'www.routerlogin.com',
+  'routerlogin.net',
+  'www.routerlogin.net',
+  'tplogin.cn',
+]
+
 // Resolvers for the domains of exceptions, in the form the core's DNS settings use. The core takes the
 // most specific entry, and of an exact domain and a suffix with the same name the later one.
 export function domainPolicy(

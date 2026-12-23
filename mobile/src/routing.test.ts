@@ -9,6 +9,7 @@ import {
 } from './profile'
 import {
   type CustomRule,
+  localDomains,
   normalizeRouting,
   parseRuleValue,
   ruleLines,
@@ -64,12 +65,18 @@ describe('split routing', () => {
       'cn-ip': { format: 'mrs', path: 'routing/cn-ip.mrs' },
     })
     // China names resolve at home; other lookups ride the node; node servers never wait on the tunnel.
-    expect(config.dns['nameserver-policy']).toEqual({
+    expect(config.dns['nameserver-policy']).toMatchObject({
       'rule-set:cn-domain': [
         'https://223.5.5.5/dns-query',
         'https://1.12.12.12/dns-query',
       ],
     })
+    // The local network answers for its own names, also when the direct connection resolves them again.
+    expect(config.dns['nameserver-policy']).toMatchObject({
+      '*': ['system'],
+      '+.lan': ['system'],
+    })
+    expect(config.dns['direct-nameserver-follow-policy']).toBe(true)
     expect(config.dns.nameserver).toEqual([
       'https://1.1.1.1/dns-query#Oneday',
       'https://8.8.8.8/dns-query#Oneday',
@@ -110,10 +117,14 @@ describe('split routing', () => {
       rule('suffix', 'disabled.example', 'proxy', false),
     ])
     // The core keeps the later of an exact domain and a suffix with the same name.
-    expect(Object.entries(dns['nameserver-policy'] as object)).toEqual([
+    expect(
+      Object.entries(dns['nameserver-policy'] as object).slice(
+        localDomains.length,
+      ),
+    ).toEqual([
       ['+.aliyun.com', dns.nameserver],
-      ['+.mail.aliyun.com', dns['direct-nameserver']],
-      ['aliyun.com', dns['direct-nameserver']],
+      ['+.mail.aliyun.com', ['system']],
+      ['aliyun.com', ['system']],
       ['rule-set:cn-domain', dns['direct-nameserver']],
     ])
   })
@@ -121,7 +132,9 @@ describe('split routing', () => {
   it('falls back to the node, never to direct, when the China lists are unavailable', () => {
     const config = runtime([rule('suffix', 'example.cn', 'direct')], false)
     expect(config).not.toHaveProperty('rule-providers')
-    expect(config.dns).not.toHaveProperty('nameserver-policy')
+    expect(config.dns['nameserver-policy']).not.toHaveProperty([
+      'rule-set:cn-domain',
+    ])
     expect(config.rules[0]).toBe('DOMAIN-SUFFIX,example.cn,DIRECT')
     expect(config.rules.at(-1)).toBe('MATCH,Oneday')
     expect(config.rules.join('\n')).not.toContain('RULE-SET')

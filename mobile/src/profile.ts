@@ -1,6 +1,11 @@
 import { CORE_SCHEMA, dump, intCoreTag, load, mergeTag, strTag } from 'js-yaml'
 
-import { type CustomRule, domainPolicy, ruleLines } from './routing'
+import {
+  type CustomRule,
+  domainPolicy,
+  localDomains,
+  ruleLines,
+} from './routing'
 
 export type ClashNode = Record<string, unknown> & {
   name: string
@@ -277,6 +282,8 @@ const domesticDNS = [
 ]
 const bootstrapDNS = ['223.5.5.5', '119.29.29.29']
 const nodeServerDNS = [...domesticDNS, 'https://1.1.1.1/dns-query']
+// The core asks the DNS servers of the network the phone is on.
+const networkDNS = ['system']
 // Private, shared, link-local, loopback and multicast ranges, and names that resolve into them,
 // are reached directly unless an exception says otherwise.
 const localRanges = [
@@ -364,20 +371,20 @@ export function runtimeConfig(
         'default-nameserver': bootstrapDNS,
         nameserver: proxiedDNS,
         // The first match counts, so exceptions come before the China list.
-        ...(chinaLists
-          ? {
-              'nameserver-policy': {
-                ...domainPolicy(routing.rules, {
-                  direct: domesticDNS,
-                  proxy: proxiedDNS,
-                }),
-                'rule-set:cn-domain': domesticDNS,
-              },
-            }
-          : {}),
+        'nameserver-policy': {
+          ...Object.fromEntries(
+            localDomains.map((domain) => [domain, networkDNS]),
+          ),
+          ...domainPolicy(routing.rules, {
+            direct: networkDNS,
+            proxy: proxiedDNS,
+          }),
+          ...(chinaLists ? { 'rule-set:cn-domain': domesticDNS } : {}),
+        },
         // Node servers and direct connections resolve without the tunnel, so neither can loop.
         'proxy-server-nameserver': nodeServerDNS,
         'direct-nameserver': domesticDNS,
+        'direct-nameserver-follow-policy': true,
       },
       proxies: nodes,
       'proxy-groups': [

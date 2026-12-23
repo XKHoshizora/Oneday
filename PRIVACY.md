@@ -124,20 +124,23 @@ your IP address.
 
 ### 4.4 DNS
 
-The configurations Oneday generates use these DNS-over-HTTPS resolvers. They
-are fixed in this version. The first and last rows apply while the VPN is on.
-Node server names are looked up this way whenever a node is used or checked,
-with the VPN on or off.
+The configurations Oneday generates use these resolvers. The named ones are
+fixed in this version and use DNS over HTTPS. The row for node server names
+applies whenever a node is used or checked, with the VPN on or off; the others
+apply while the VPN is on.
 
 | Lookups | Resolvers | Sent |
 | --- | --- | --- |
-| Names on the China list, unless your exceptions send them through the node, and names of direct connections | AliDNS `223.5.5.5`, DNSPod `1.12.12.12` | directly |
+| Names without a dot, names ending in `.lan`, `.home` and other private suffixes, settings pages of common routers, and domains you set to direct | The DNS servers of the network you are on | directly, usually unencrypted |
+| Other names on the China list, unless your exceptions send them through the node, and names of other direct connections | AliDNS `223.5.5.5`, DNSPod `1.12.12.12` | directly |
 | Node server names | AliDNS `223.5.5.5`, DNSPod `1.12.12.12`, Cloudflare `1.1.1.1` | directly |
 | All other names | Cloudflare `1.1.1.1`, Google `8.8.8.8` | through the selected node |
 
 `223.5.5.5` and `119.29.29.29` (DNSPod) are also set as plain-DNS bootstrap
-resolvers. Resolvers see the names being looked up. Those reached directly also
-see your IP address; those reached through the node see the node's address.
+resolvers. If the DNS servers of your network cannot be read, `223.5.5.5` or
+the resolvers for all other names answer instead. Resolvers see the names being
+looked up. Those reached directly also see your IP address; those reached
+through the node see the node's address.
 
 ### 4.5 Nothing else
 
@@ -172,7 +175,8 @@ GeoSite data, so the core downloads none.
   govern their own data handling.
 - **The DNS resolvers** in Section 4.4 are run by Alibaba Cloud (AliDNS),
   Tencent (DNSPod), Cloudflare and Google. Google also runs the node check
-  address.
+  address. The DNS servers of the network you are on are run by whoever runs
+  that network, often your internet provider, or are the ones you set in iOS.
 - **GitHub** hosts the source code and the issue tracker. Anything you post in
   an issue is public.
 

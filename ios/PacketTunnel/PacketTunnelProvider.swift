@@ -51,6 +51,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 setup.logMaxLines = 100
                 setup.maxProcs = 2
                 setup.includeAllNetworks = false
+                // The core follows the DNS servers of each network by itself, but only if it is given some to start with.
+                let resolvers = ClashSystemResolverLines()
+                setup.systemDNSServerLines = resolvers.isEmpty ? "223.5.5.5" : resolvers
                 var error: NSError?
                 ClashSetup(setup, &error)
                 if let error { throw error }
