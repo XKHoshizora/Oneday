@@ -38,12 +38,7 @@
 - Fix the VPN error message coming back after it is closed, and not showing when the same error happens again.
 - Fix speed tests of more than 500 nodes, and show their results as they arrive.
 - Fix a deleted node still being able to start from iOS Settings.
-- Import VLESS links that use HTTPUpgrade, HTTP/2 or the TCP HTTP disguise.
-- Fix XHTTP links from Marzban and 3x-ui that were refused or could not connect.
-- Fix WebSocket links without a host, and gRPC links with an empty or custom service name.
-- Fix REALITY links that name a browser fingerprint the core does not know, and use Chrome's when a link names none.
-- Accept `insecure=true` in VLESS and Hysteria2 links, and apply their certificate pin, certificate name and ECH settings.
-- Import the rest of a paste when one of its links is not supported, and say why that one was left out.
+- Fix node links from server panels, v2rayN and Shadowrocket that were refused, or imported as a node that could not connect.
+- Keep the certificate checks that a node link asks for.
+- Say why a pasted link cannot be used, and import the others.
 - Fix garbled node names that contain a percent sign.
-- Fix Hysteria2 links with an @ in the password, and VLESS links with a base64 address or Shadowrocket's settings losing their TLS and transport.
-- Refuse links whose server expects an Xray finalmask, which could not connect.
