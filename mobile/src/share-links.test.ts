@@ -264,6 +264,7 @@ describe('share link import', () => {
     // mihomo leaves uTLS out for an unknown name, and REALITY can't connect without it.
     ['security=tls&fp=Firefox', { 'client-fingerprint': 'firefox' }],
     ['security=tls&fp=randomizednoalpn', { 'client-fingerprint': 'chrome' }],
+    ['packetEncoding=packet', { 'packet-addr': true }],
     ['security=tls&allowInsecure=true', { 'skip-cert-verify': true }],
     [
       `security=tls&pcs=${encodeURIComponent(btoa('a'.repeat(32)))}&vcn=a.test`,

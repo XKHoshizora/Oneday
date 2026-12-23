@@ -116,6 +116,8 @@ function vless(link: string): ClashNode {
   if (query.encryption && query.encryption !== 'none')
     node.encryption = query.encryption
   if (query.flow) node.flow = query.flow
+  // mihomo's default is XUDP, which v2fly servers don't speak.
+  if (query.packetEncoding === 'packet') node['packet-addr'] = true
 
   if (security === 'tls' || security === 'reality') {
     node.tls = true
