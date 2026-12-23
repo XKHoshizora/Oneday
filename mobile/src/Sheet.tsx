@@ -7,7 +7,8 @@ type SheetProps = {
   children: ReactNode
 }
 
-// Covers the whole screen, outside the page, which can't be used until the sheet closes.
+// Covers the whole screen, outside the page, which can't be used until the sheet closes. The focus then
+// returns to where it was; WebKit does not focus a tapped button, so whatever opens a sheet focuses itself.
 export function Sheet({ label, onClose, children }: SheetProps) {
   const sheetRef = useRef<HTMLElement>(null)
 
@@ -22,14 +23,20 @@ export function Sheet({ label, onClose, children }: SheetProps) {
     }
   }, [])
 
+  // On the document, as nothing has the focus once the keyboard is dismissed.
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [onClose])
+
   return createPortal(
     <div
       className="sheet-layer"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose()
       }}
     >
       <section

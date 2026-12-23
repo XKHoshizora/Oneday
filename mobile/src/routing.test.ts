@@ -102,20 +102,20 @@ describe('split routing', () => {
     expect(config.rules.join('\n')).not.toContain('disabled.example')
   })
 
-  it('looks up domains sent through the node there, also when they are on the China list', () => {
+  it('looks up the domains of exceptions the way they connect, before the China list', () => {
     const { dns } = runtime([
       rule('suffix', 'aliyun.com', 'proxy'),
-      rule('domain', 'www.example.cn', 'proxy'),
-      rule('suffix', 'direct.example', 'direct'),
+      rule('domain', 'aliyun.com', 'direct'),
+      rule('suffix', 'mail.aliyun.com', 'direct'),
       rule('suffix', 'disabled.example', 'proxy', false),
     ])
-    const policy = dns['nameserver-policy'] as Record<string, string[]>
-    expect(Object.keys(policy)).toEqual([
-      '+.aliyun.com',
-      'www.example.cn',
-      'rule-set:cn-domain',
+    // The core keeps the later of an exact domain and a suffix with the same name.
+    expect(Object.entries(dns['nameserver-policy'] as object)).toEqual([
+      ['+.aliyun.com', dns.nameserver],
+      ['+.mail.aliyun.com', dns['direct-nameserver']],
+      ['aliyun.com', dns['direct-nameserver']],
+      ['rule-set:cn-domain', dns['direct-nameserver']],
     ])
-    expect(policy['+.aliyun.com']).toEqual(dns.nameserver)
   })
 
   it('falls back to the node, never to direct, when the China lists are unavailable', () => {

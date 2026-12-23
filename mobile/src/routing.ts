@@ -233,12 +233,19 @@ export function ruleLines(rules: CustomRule[], proxy: string) {
     })
 }
 
-// Domains that exceptions send through the node, in the form the core's DNS settings use.
-export function proxiedDomains(rules: CustomRule[]) {
-  return rules
-    .filter(
-      ({ enabled, action, kind }) =>
-        enabled && action === 'proxy' && kind !== 'ip',
-    )
-    .map(({ kind, value }) => (kind === 'suffix' ? `+.${value}` : value))
+// Resolvers for the domains of exceptions, in the form the core's DNS settings use. The core takes the
+// most specific entry, and of an exact domain and a suffix with the same name the later one.
+export function domainPolicy(
+  rules: CustomRule[],
+  resolvers: Record<CustomRule['action'], string[]>,
+) {
+  return Object.fromEntries(
+    sortRules(rules)
+      .filter(({ enabled, kind }) => enabled && kind !== 'ip')
+      .reverse()
+      .map(({ kind, value, action }) => [
+        kind === 'suffix' ? `+.${value}` : value,
+        resolvers[action],
+      ]),
+  )
 }

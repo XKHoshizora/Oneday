@@ -368,7 +368,7 @@ export function App() {
     setImports((count) => count + 1)
     if (skipped.length === 0) return
     const named = skipped.slice(0, 3).join('、')
-    const more = skipped.length > 3 ? ` 等 ${skipped.length} 个节点` : ''
+    const more = skipped.length > 3 ? ` 等 ${skipped.length} 项` : ''
     setError(`已跳过无法使用的 ${named}${more}。`)
   }
 
@@ -607,7 +607,10 @@ export function App() {
                       className="add-button"
                       aria-label="添加节点"
                       disabled={locked}
-                      onClick={() => openAdding(true)}
+                      onClick={(event) => {
+                        event.currentTarget.focus()
+                        openAdding(true)
+                      }}
                     >
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M12 5v14M5 12h14" />

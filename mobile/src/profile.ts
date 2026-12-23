@@ -1,6 +1,6 @@
 import { CORE_SCHEMA, dump, intCoreTag, load, mergeTag, strTag } from 'js-yaml'
 
-import { type CustomRule, proxiedDomains, ruleLines } from './routing'
+import { type CustomRule, domainPolicy, ruleLines } from './routing'
 
 export type ClashNode = Record<string, unknown> & {
   name: string
@@ -363,16 +363,14 @@ export function runtimeConfig(
         'fake-ip-range': '198.18.0.1/16',
         'default-nameserver': bootstrapDNS,
         nameserver: proxiedDNS,
-        // The first match counts, so exceptions that use the node come before the China list.
+        // The first match counts, so exceptions come before the China list.
         ...(chinaLists
           ? {
               'nameserver-policy': {
-                ...Object.fromEntries(
-                  proxiedDomains(routing.rules).map((domain) => [
-                    domain,
-                    proxiedDNS,
-                  ]),
-                ),
+                ...domainPolicy(routing.rules, {
+                  direct: domesticDNS,
+                  proxy: proxiedDNS,
+                }),
                 'rule-set:cn-domain': domesticDNS,
               },
             }

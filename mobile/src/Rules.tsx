@@ -85,7 +85,8 @@ export function Rules({
   // `onSave` queues behind this page's own saves, so only other work refuses a delete.
   const refusing = locked && !saving
 
-  function open(next: Draft) {
+  function open(opener: HTMLElement, next: Draft) {
+    opener.focus()
     setProblem('')
     setDraft(next)
   }
@@ -154,7 +155,13 @@ export function Rules({
           className="add-button"
           aria-label="添加例外规则"
           disabled={busy}
-          onClick={() => open({ kind: 'suffix', value: '', action: 'direct' })}
+          onClick={(event) =>
+            open(event.currentTarget, {
+              kind: 'suffix',
+              value: '',
+              action: 'direct',
+            })
+          }
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 5v14M5 12h14" />
@@ -195,8 +202,8 @@ export function Rules({
                 <button
                   className="rule-main"
                   disabled={busy}
-                  onClick={() =>
-                    open({
+                  onClick={(event) =>
+                    open(event.currentTarget, {
                       id: rule.id,
                       kind: rule.kind,
                       value: rule.value,
