@@ -24,3 +24,4 @@
 - Import vless:// links that use the XHTTP transport, which were refused as unsupported.
 - Reorder nodes within a group by holding one and dragging it; the order is kept when a subscription updates.
 - Show when a held node can be dragged: it lifts as a card with a tap of haptic feedback, and ticks as it passes each place.
+- Fix a Hysteria2 connection that stopped carrying traffic when the network dropped large packets, and update the core to mihomo 1.19.35.

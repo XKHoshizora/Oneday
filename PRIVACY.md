@@ -90,7 +90,7 @@ Their privacy policy applies.
 
 Oneday accepts only HTTPS subscription URLs. The request goes from your device
 to that server, with a `User-Agent` naming the core and Oneday (currently
-`ClashMeta/1.19.34 Oneday/0.1`), an `Accept` header and the standard headers
+`ClashMeta/1.19.35 Oneday/0.1`), an `Accept` header and the standard headers
 iOS adds. Each request uses a fresh session, so no cookies or cache carry
 over. Redirects to non-HTTPS addresses are refused. So
 are redirects to local or private addresses, except to the host you entered.
