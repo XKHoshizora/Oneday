@@ -113,6 +113,37 @@ describe('share link import', () => {
     ])
   })
 
+  it.each([
+    // Shadowrocket's keys only fill in for the standard ones, which other clients also write
+    // behind a base64 address.
+    [
+      'security=tls&type=ws&host=a.test&path=%2Fa&sni=b.test',
+      {
+        network: 'ws',
+        servername: 'b.test',
+        'ws-opts': { path: '/a', headers: { Host: 'a.test' } },
+      },
+    ],
+    [
+      'obfs=websocket&path=/a&obfsParam=%7B%22Host%22%3A%22a.test%22%7D',
+      { 'ws-opts': { path: '/a', headers: { Host: 'a.test' } } },
+    ],
+    [
+      'obfs=http&path=/a&obfsParam=a.test',
+      {
+        network: 'http',
+        'http-opts': { path: ['/a'], headers: { Host: ['a.test'] } },
+      },
+    ],
+  ])('maps a base64 address with %s', (query, expected) => {
+    const address = plain.slice('vless://'.length)
+    for (const link of [
+      `vless://${btoa(address)}?${query}`,
+      `vless://${btoa(`${address}?${query}`)}`,
+    ])
+      expect(parseShareLinks(link).nodes[0]).toMatchObject(expected)
+  })
+
   it('maps Hysteria2 port hopping, obfuscation and TLS options', () => {
     expect(
       parseShareLinks(

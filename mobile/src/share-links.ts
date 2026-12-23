@@ -8,7 +8,7 @@ const linkPattern = new RegExp(`${scheme}[\\s\\S]*?(?=${scheme}|$)`, 'gi')
 const hysteria2Pattern =
   /^(?:hysteria2|hy2):\/\/(?:([^@/?#]*)@)?(\[[^\]]+\]|[^:/?#]+)(?::([\d,-]+))?\/?(?:\?([^#]*))?(?:#(.*))?$/i
 // Shadowrocket shares vless://base64(method:uuid@server:port)?tls=1&peer=…, with its own query keys.
-const shadowrocketPattern = /^vless:\/\/([\w+/-]+=*)(?:\?([^#]*))?(#.*)?$/i
+const shadowrocketPattern = /^vless:\/\/([\w+/-]+=*)([?#].*)?$/i
 
 export function parseShareLinks(text: string): {
   nodes: ClashNode[]
@@ -87,15 +87,14 @@ function vless(link: string): ClashNode {
   try {
     url = new URL(
       shadowrocket
-        ? `vless://${atob(shadowrocket[1].replace(/-/g, '+').replace(/_/g, '/')).replace(/^[^:@]*:/, '')}${shadowrocket[3] ?? ''}`
+        ? `vless://${atob(shadowrocket[1].replace(/-/g, '+').replace(/_/g, '/')).replace(/^[^:@]*:/, '')}${shadowrocket[2] ?? ''}`
         : link,
     )
   } catch {
     throw new Error('无法解析 vless:// 链接。')
   }
-  const query = shadowrocket
-    ? shadowrocketQuery(parseQuery(shadowrocket[2] ?? ''))
-    : parseQuery(url.search.slice(1))
+  const parsed = parseQuery(url.search.slice(1))
+  const query = shadowrocket ? shadowrocketQuery(parsed) : parsed
   const server = url.hostname.replace(/^\[|\]$/g, '')
   const port = Number(url.port)
   const uuid = decode(url.username)
@@ -245,18 +244,32 @@ const xhttpReuseKeys = [
   ['hKeepAlivePeriod', 'h-keep-alive-period'],
 ]
 
+// Its own keys only fill in for the standard ones: other clients write those behind a base64
+// address too.
 function shadowrocketQuery(query: Record<string, string>) {
-  const obfs = query.obfs || 'tcp'
-  const network = obfs === 'websocket' ? 'ws' : obfs === 'none' ? 'tcp' : obfs
-  const result: Record<string, string> = { ...query, type: network }
-  if (network === 'http')
-    Object.assign(result, { type: 'tcp', headerType: 'http' })
-  if (isTrue(query.tls)) result.security = query.pbk ? 'reality' : 'tls'
-  if (query.peer) result.sni = query.peer
-  if (query.xtls === '2') result.flow = 'xtls-rprx-vision'
-  if (query.obfsParam) result.host = query.obfsParam
-  if (network === 'grpc' && query.path) result.serviceName = query.path
+  const result: Record<string, string> = { ...query }
+  if (!query.type) {
+    const { obfs } = query
+    result.type = obfs === 'websocket' ? 'ws' : obfs === 'none' ? 'tcp' : obfs
+    if (obfs === 'http')
+      Object.assign(result, { type: 'tcp', headerType: 'http' })
+  }
+  if (!query.security && isTrue(query.tls))
+    result.security = query.pbk ? 'reality' : 'tls'
+  result.sni ||= query.peer
+  if (query.xtls === '2') result.flow ||= 'xtls-rprx-vision'
+  if (query.obfsParam) result.host ||= obfsHost(query.obfsParam)
+  if (result.type === 'grpc') result.serviceName ||= query.path
   return result
+}
+
+// The bare host, or headers as JSON.
+function obfsHost(value: string): string {
+  try {
+    return JSON.parse(value).Host ?? ''
+  } catch {
+    return value
+  }
 }
 
 function hysteria2(link: string): ClashNode {
