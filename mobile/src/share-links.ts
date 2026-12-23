@@ -6,7 +6,7 @@ const scheme =
 // and node names may contain spaces.
 const linkPattern = new RegExp(`${scheme}[\\s\\S]*?(?=${scheme}|$)`, 'gi')
 const hysteria2Pattern =
-  /^(?:hysteria2|hy2):\/\/(?:([^@/?#]*)@)?(\[[^\]]+\]|[^:/?#]+)(?::([\d,-]+))?\/?(?:\?([^#]*))?(?:#(.*))?$/i
+  /^(?:hysteria2|hy2):\/\/(?:([^/?#]*)@)?(\[[^\]]+\]|[^:/?#]+)(?::([\d,-]+))?\/?(?:\?([^#]*))?(?:#(.*))?$/i
 // Shadowrocket shares vless://base64(method:uuid@server:port)?tls=1&peer=…, with its own query keys.
 const shadowrocketPattern = /^vless:\/\/([\w+/-]+=*)([?#].*)?$/i
 
@@ -304,6 +304,10 @@ function hysteria2(link: string): ClashNode {
   if (query.obfs && query.obfs !== 'none') {
     node.obfs = query.obfs
     if (query['obfs-password']) node['obfs-password'] = query['obfs-password']
+    if (query.minPacketSize)
+      node['obfs-min-packet-size'] = Number(query.minPacketSize)
+    if (query.maxPacketSize)
+      node['obfs-max-packet-size'] = Number(query.maxPacketSize)
   }
   Object.assign(node, serverChecks(query, query.pinSHA256))
   if (query.alpn) node.alpn = query.alpn.split(',')

@@ -169,6 +169,10 @@ describe('share link import', () => {
   it.each([
     ['insecure=true', { 'skip-cert-verify': true }],
     [
+      'obfs=gecko&obfs-password=x&minPacketSize=600&maxPacketSize=1100',
+      { 'obfs-min-packet-size': 600, 'obfs-max-packet-size': 1100 },
+    ],
+    [
       `pinSHA256=${Array(32).fill('AB').join('-')}`,
       { fingerprint: 'ab'.repeat(32) },
     ],
@@ -181,8 +185,12 @@ describe('share link import', () => {
     ],
   ])('maps hysteria2 %s', (query, expected) => {
     expect(
-      parseShareLinks(`hy2://fixture@node.example.net?${query}`).nodes[0],
-    ).toMatchObject(expected)
+      parseShareLinks(`hy2://us@er:pass@node.example.net?${query}`).nodes[0],
+    ).toMatchObject({
+      server: 'node.example.net',
+      password: 'us@er:pass',
+      ...expected,
+    })
   })
 
   it.each([
