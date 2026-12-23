@@ -277,6 +277,12 @@ describe('share link import', () => {
       'security=tls&ech=a.test%2Bhttps%3A%2F%2Fdns.example.net%2Fdns-query',
       { 'ech-opts': { enable: true, 'query-server-name': 'a.test' } },
     ],
+    // 3x-ui leaves the name empty by default and shares the server's "tun|multi" pair as is.
+    ['type=grpc', { 'grpc-opts': { 'grpc-service-name': '//Tun' } }],
+    [
+      'type=grpc&serviceName=%2Fa%2Ftun%7Cmulti',
+      { 'grpc-opts': { 'grpc-service-name': '/a/tun' } },
+    ],
   ])('maps vless %s', (query, expected) => {
     expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
       expected,

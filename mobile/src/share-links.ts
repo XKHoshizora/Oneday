@@ -153,7 +153,10 @@ function vless(link: string): ClashNode {
       ...(query.host ? { headers: { Host: query.host.split(',') } } : {}),
     }
   } else if (network === 'grpc') {
-    node['grpc-opts'] = { 'grpc-service-name': query.serviceName ?? '' }
+    // mihomo sends a name that starts with "/" as the whole path. For an empty one it would ask
+    // for "GunService", while Xray asks for a service without a name.
+    const [service] = (query.serviceName || '//Tun').split('|')
+    node['grpc-opts'] = { 'grpc-service-name': service }
   } else if (network === 'h2') {
     node['h2-opts'] = {
       path: query.path || '/',
