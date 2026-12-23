@@ -122,12 +122,10 @@ final class TunnelController {
 
         guard let session else { return }
         // The extension answers after what it is already doing, which can include waiting 10 s for a network and 20 s for the system.
-        let reply = try? await send(Data("reload".utf8), to: session, within: 40)
-        guard reply?["ok"] as? Bool == true else {
+        // One that gives no answer still follows the files, so only a refusal undoes the change.
+        if let reply = try? await send(Data("reload".utf8), to: session, within: 40), reply["ok"] as? Bool != true {
             undo()
-            // Without an answer the core may run either configuration, and the app may be suspended before it polls again.
-            if reply == nil { try? session.sendProviderMessage(Data("reload".utf8), responseHandler: nil) }
-            throw OnedayError.message("新规则未能应用到当前连接：\(reply?["error"] as? String ?? "VPN 没有响应")")
+            throw OnedayError.message("新规则未能应用到当前连接：\(reply["error"] as? String ?? "")")
         }
     }
 

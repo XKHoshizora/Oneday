@@ -116,15 +116,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": true]))
             } catch {
                 completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": false, "error": error.localizedDescription]))
-                if hadCore, service == nil { end(with: error) }
+                if hadCore, service == nil { report(error) }
             }
         }
     }
 
-    /// Without a core the tunnel must not go on looking connected.
-    private func end(with error: Error) {
+    /// The app shows the stored error. Without a core the tunnel must not go on looking connected.
+    private func report(_ error: Error) {
         OnedayStore.writeError(error)
-        cancelTunnelWithError(error)
+        if service == nil { cancelTunnelWithError(error) }
     }
 
     /// The core runs what runtime.yaml says, also when no request to reload came through: the app can end before it asks, or
@@ -133,7 +133,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         guard service != nil, let data = try? OnedayStore.read("runtime.yaml") else { return }
         let saved = SHA256.hash(data: data)
         guard saved != configuration, saved != refused else { return }
-        do { try reload() } catch { if service == nil { end(with: error) } }
+        do { try reload() } catch { report(error) }
     }
 
     /// Brings the core to the configuration in runtime.yaml.
