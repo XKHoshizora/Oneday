@@ -6,9 +6,10 @@ import VisionKit
 
 /// Reads one QR code, from the camera or from a picked photo, and reports its text, or nil when cancelled.
 @MainActor
-final class CodeScanner: UIViewController, DataScannerViewControllerDelegate, PHPickerViewControllerDelegate {
+final class CodeScanner: UIViewController, DataScannerViewControllerDelegate, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
     private let completion: (String?) -> Void
     private var finished = false
+    private var camera: DataScannerViewController?
     private let message = UILabel()
 
     init(completion: @escaping (String?) -> Void) {
@@ -76,6 +77,7 @@ final class CodeScanner: UIViewController, DataScannerViewControllerDelegate, PH
         scanner.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.insertSubview(scanner.view, at: 0)
         scanner.didMove(toParent: self)
+        camera = scanner
         try? scanner.startScanning()
     }
 
@@ -93,12 +95,25 @@ final class CodeScanner: UIViewController, DataScannerViewControllerDelegate, PH
         configuration.filter = .images
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
+        picker.presentationController?.delegate = self
+        camera?.stopScanning()
         present(picker, animated: true)
     }
 
+    // Swiping the picker away reports no result.
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        try? camera?.startScanning()
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
-        guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else { return }
+        picker.dismiss(animated: true) { [weak self] in
+            try? self?.camera?.startScanning()
+            self?.readPhoto(results.first?.itemProvider)
+        }
+    }
+
+    private func readPhoto(_ provider: NSItemProvider?) {
+        guard let provider, provider.canLoadObject(ofClass: UIImage.self) else { return }
         provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
             let text = (image as? UIImage)?.cgImage.flatMap(Self.qrText)
             Task { @MainActor in
@@ -115,10 +130,12 @@ final class CodeScanner: UIViewController, DataScannerViewControllerDelegate, PH
     }
 
     private func finish(_ text: String?) {
+        // Through the presenter, because dismissing self closes only a picker that is still up. Before the
+        // guard, so the close button still works if UIKit drops an earlier dismissal.
+        presentingViewController?.dismiss(animated: true)
         guard !finished else { return }
         finished = true
         if text != nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        dismiss(animated: true)
         completion(text)
     }
 }
