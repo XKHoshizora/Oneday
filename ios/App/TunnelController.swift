@@ -42,7 +42,9 @@ final class TunnelController {
             do {
                 try session.sendProviderMessage(Data("traffic".utf8)) { data in
                     let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                    continuation.resume(returning: ["up": json["up"] as? Int ?? 0, "down": json["down"] as? Int ?? 0, "checks": json["checks"] as? [String: Any] ?? [:]])
+                    var result: [String: Any] = ["up": json["up"] as? Int ?? 0, "down": json["down"] as? Int ?? 0, "checks": json["checks"] as? [String: Any] ?? [:]]
+                    if let session = json["session"] as? String { result["session"] = session }
+                    continuation.resume(returning: result)
                 }
             } catch {
                 continuation.resume(returning: [:])
@@ -50,8 +52,8 @@ final class TunnelController {
         }
     }
 
-    /// Hands a batch to the running tunnel. Results arrive in later `traffic()` replies.
-    func test(_ names: [String]) async throws {
+    /// Hands a batch to the running tunnel and returns the session that took it. Results arrive in later `traffic()` replies.
+    func test(_ names: [String]) async throws -> String {
         guard let session = manager?.connection as? NETunnelProviderSession, [.connected, .reasserting].contains(session.status) else {
             throw OnedayError.message("VPN 未在运行。")
         }
@@ -64,7 +66,8 @@ final class TunnelController {
             }
         }
         let result = reply.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        guard result?["ok"] as? Bool == true else { throw OnedayError.message(result?["error"] as? String ?? "VPN 没有响应") }
+        guard result?["ok"] as? Bool == true, let id = result?["session"] as? String else { throw OnedayError.message(result?["error"] as? String ?? "VPN 没有响应") }
+        return id
     }
 
     func connect(configuration: String) async throws {

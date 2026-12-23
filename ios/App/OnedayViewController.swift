@@ -152,8 +152,7 @@ final class OnedayViewController: UIViewController, WKNavigationDelegate {
             let configuration = try Self.configuration(args)
             switch tunnel.status {
             case "connected", "reasserting":
-                try await tunnel.test(names)
-                return ["sent": true]
+                return ["session": try await tunnel.test(names)]
             case "connecting", "disconnecting":
                 throw OnedayError.message("VPN 正在连接或断开，请稍后再试。")
             default:

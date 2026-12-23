@@ -9,7 +9,12 @@ import {
 
 import { callNative, type AppState } from './bridge'
 import { DragRow } from './DragRow'
-import { classifyFailure, type NodeResult, stages } from './node-check'
+import {
+  classifyFailure,
+  liveResults,
+  type NodeResult,
+  stages,
+} from './node-check'
 import { Power } from './Power'
 import {
   type ClashNode,
@@ -79,10 +84,16 @@ function nodeLabel(result: NodeResult | undefined, type: string) {
 }
 
 // The core reports by node id.
-function byKey(groups: Group[], results: Record<string, NodeResult> = {}) {
+function byKey(
+  groups: Group[],
+  results: Record<string, NodeResult> = {},
+  session?: string,
+) {
   return Object.fromEntries(
     groups.flatMap(({ nodes }) =>
-      nodes.flatMap(({ id, key }) => (results[id] ? [[key, results[id]]] : [])),
+      nodes.flatMap(({ id, key }) =>
+        results[id] ? [[key, { ...results[id], session }]] : [],
+      ),
     ),
   ) as Record<string, NodeResult>
 }
@@ -106,7 +117,8 @@ export function App() {
   const [clearing, setClearing] = useState(false)
   const [traffic, setTraffic] = useState({ up: 0, down: 0 })
   // By member key, so results stay with the settings they were measured with.
-  const [checks, setChecks] = useState<Record<string, NodeResult>>({})
+  const [results, setResults] = useState<Record<string, NodeResult>>({})
+  const [session, setSession] = useState<string>()
   const [now, setNow] = useState(() => Date.now())
   const [page, setPage] = useState(0)
   const pageRef = useRef(0)
@@ -122,18 +134,8 @@ export function App() {
   const groups = saved?.groups ?? noGroups
   const members = groups.flatMap((group) => group.nodes)
   const selected = members.find(({ id }) => id === saved?.selected)
+  const checks = liveResults(results, connected ? session : undefined)
   const checking = members.some(({ key }) => checks[key]?.running)
-  const [wasConnected, setWasConnected] = useState(false)
-  // A batch the extension was running ends with the tunnel, and its results never arrive.
-  if (connected !== wasConnected) {
-    setWasConnected(connected)
-    if (!connected && checking)
-      setChecks((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([, result]) => !result.running),
-        ),
-      )
-  }
 
   useEffect(() => {
     if (!connected) return
@@ -142,12 +144,21 @@ export function App() {
       const next = await callNative<{
         up?: number
         down?: number
+        session?: string
         checks?: Record<string, NodeResult>
       }>('getTraffic').catch(() => ({}) as Record<string, never>)
       if (!active) return
       setTraffic({ up: next.up ?? 0, down: next.down ?? 0 })
-      const reported = byKey(store.get()?.groups ?? noGroups, next.checks)
-      setChecks((current) => ({ ...current, ...reported }))
+      // A poll that got no reply says nothing about the session.
+      if (next.session) {
+        setSession(next.session)
+        const reported = byKey(
+          store.get()?.groups ?? noGroups,
+          next.checks,
+          next.session,
+        )
+        setResults((current) => ({ ...current, ...reported }))
+      }
       setNow(Date.now())
     }
     void poll()
@@ -243,27 +254,27 @@ export function App() {
     if (transition) return
     setError('')
     const tested = groups
-    const running = byKey(
-      tested,
-      Object.fromEntries(names.map((name) => [name, { running: true }])),
+    const started = Object.fromEntries(
+      names.map((name) => [name, { running: true }]),
     )
-    setChecks((current) => ({ ...current, ...running }))
+    const running = byKey(tested, started)
+    setResults((current) => ({ ...current, ...running }))
     try {
-      const { results } = await callNative<{
+      // The app returns the results; a tunnel only says which session took the checks, and reports them later.
+      const reply = await callNative<{
         results?: Record<string, NodeResult>
+        session?: string
       }>('testNodes', { configuration: probeConfig(tested), names })
-      if (results)
-        setChecks((current) => ({
-          ...current,
-          ...Object.fromEntries(
-            Object.entries(byKey(tested, results)).filter(
-              ([key]) => current[key]?.running,
-            ),
-          ),
-        }))
+      const taken = byKey(tested, reply.results ?? started, reply.session)
+      setResults((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          Object.entries(taken).filter(([key]) => current[key]?.running),
+        ),
+      }))
     } catch (failure) {
       setError(message(failure))
-      setChecks((current) =>
+      setResults((current) =>
         Object.fromEntries(
           Object.entries(current).filter(
             ([key, result]) => !(result.running && key in running),

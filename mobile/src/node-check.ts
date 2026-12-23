@@ -4,6 +4,8 @@ export type NodeResult = {
   failure?: string
   skipped?: boolean
   at?: number
+  // The tunnel session that runs or ran it; none while the app does, or before the tunnel has taken it.
+  session?: string
 }
 export type Stage = 'resolve' | 'connect' | 'auth' | 'request' | 'unknown'
 export type Failure = {
@@ -19,6 +21,19 @@ export const stages: { stage: Exclude<Stage, 'unknown'>; label: string }[] = [
   { stage: 'auth', label: '认证' },
   { stage: 'request', label: '请求' },
 ]
+
+// A session takes its unfinished checks with it, and no later report mentions them.
+export function liveResults(
+  results: Record<string, NodeResult>,
+  session: string | undefined,
+) {
+  return Object.fromEntries(
+    Object.entries(results).filter(
+      ([, result]) =>
+        !result.running || !result.session || result.session === session,
+    ),
+  )
+}
 
 // The core words every failure as text; none of these causes proves the node is blocked.
 // Only a failure after the node accepted the connection quotes the test request, whatever the protocol.

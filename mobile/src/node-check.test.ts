@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyFailure } from './node-check'
+import { classifyFailure, liveResults } from './node-check'
 
 const cases: [string, string, string, string][] = [
   [
@@ -105,4 +105,22 @@ describe('classifyFailure', () => {
       if (type === 'hysteria2')
         expect(classifyFailure(message, type).hint).not.toContain('UUID')
   })
+})
+
+it('drops only the unfinished checks of a session that has ended', () => {
+  const results = {
+    finished: { delay: 80, session: 'old' },
+    ended: { running: true, session: 'old' },
+    current: { running: true, session: 'new' },
+    waiting: { running: true },
+  }
+  expect(Object.keys(liveResults(results, 'new'))).toEqual([
+    'finished',
+    'current',
+    'waiting',
+  ])
+  expect(Object.keys(liveResults(results, undefined))).toEqual([
+    'finished',
+    'waiting',
+  ])
 })

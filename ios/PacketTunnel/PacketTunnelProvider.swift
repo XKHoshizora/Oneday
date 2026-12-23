@@ -20,9 +20,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     private var running = false
     private var checkedInterface: UInt32 = 0
     private var pathCheck: DispatchWorkItem?
-    // Guarded by checksLock. A new generation orphans checks still in flight after a stop.
+    // Guarded by checksLock. Each started core is a session of its own: checks in flight when it stops never report,
+    // and the page tells from the session that they are gone.
     private var checks: [String: [String: Any]] = [:]
-    private var checkGeneration = 0
+    private var session: String?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         coreQueue.async { [self] in
@@ -78,6 +79,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                 OnedayStore.writeError(nil)
                 completionHandler(nil)
                 pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
+                checksLock.lock(); session = UUID().uuidString; checksLock.unlock()
                 enqueueCheck(nil)
             } catch {
                 OnedayStore.writeError(error)
@@ -97,13 +99,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             guard messageData == Data("reload".utf8) else {
                 if let names = testNames(in: messageData) {
                     var reply: [String: Any] = ["ok": true]
-                    if service == nil { reply = ["ok": false, "error": "VPN 未在运行。"] } else { enqueueCheck(names) }
+                    if service == nil { reply = ["ok": false, "error": "VPN 未在运行。"] } else { reply["session"] = enqueueCheck(names) }
                     completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                     return
                 }
                 guard service != nil else { completionHandler?(nil); return }
                 var reply = (try? JSONSerialization.jsonObject(with: Data(ClashTrafficJSON().utf8))) as? [String: Any] ?? [:]
-                checksLock.lock(); reply["checks"] = checks; checksLock.unlock()
+                checksLock.lock(); reply["checks"] = checks; reply["session"] = session; checksLock.unlock()
                 completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                 return
             }
@@ -129,7 +131,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         bridge = nil
         monitor.cancel()
         pathLock.lock(); listener = nil; running = false; pathCheck?.cancel(); pathCheck = nil; pathLock.unlock()
-        checksLock.lock(); checkGeneration += 1; checks = [:]; checksLock.unlock()
+        checksLock.lock(); session = nil; checks = [:]; checksLock.unlock()
     }
 
     private func testNames(in data: Data) -> [String]? {
@@ -137,44 +139,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         return names
     }
 
-    // cleanup() clears `running` before it bumps the generation, so a check that captured the new generation still sees running == false.
-    private func isCurrent(_ generation: Int) -> Bool {
-        checksLock.lock(); let sameGeneration = generation == checkGeneration; checksLock.unlock()
-        guard sameGeneration else { return false }
-        pathLock.lock(); defer { pathLock.unlock() }
-        return running
+    private func isCurrent(_ started: String) -> Bool {
+        checksLock.lock(); defer { checksLock.unlock() }
+        return started == session
     }
 
     // nil checks the selected node after a DNS warm-up. The network work runs on checkQueue; marking named nodes `running` happens on the caller's queue.
-    private func enqueueCheck(_ names: [String]?) {
-        checksLock.lock()
-        let generation = checkGeneration
+    @discardableResult
+    private func enqueueCheck(_ names: [String]?) -> String? {
+        checksLock.lock(); defer { checksLock.unlock() }
+        guard let started = session else { return nil }
         names?.forEach { checks[$0] = ["running": true] }
-        checksLock.unlock()
         checkQueue.async { [weak self] in
-            guard let self, isCurrent(generation) else { return }
+            guard let self, isCurrent(started) else { return }
             var targets = names ?? []
             if names == nil {
                 NodeProbe.warmDNS()
-                guard isCurrent(generation), let selected = NodeProbe.selectedNode() else { return }
+                guard isCurrent(started), let selected = NodeProbe.selectedNode() else { return }
                 targets = [selected]
                 checksLock.lock()
-                if generation == checkGeneration { checks[selected] = ["running": true] }
+                if started == session { checks[selected] = ["running": true] }
                 checksLock.unlock()
             }
             NodeProbe.run(targets, concurrency: 1, shouldContinue: { [weak self] in
-                guard let self else { return false }
-                checksLock.lock(); defer { checksLock.unlock() }
-                return generation == checkGeneration && ClashMemoryFootprint() < 30 * 1024 * 1024
+                self?.isCurrent(started) == true && ClashMemoryFootprint() < 30 * 1024 * 1024
             }, report: { [weak self] name, result in
                 guard let self else { return }
                 var stored = result
                 stored["at"] = Int(Date().timeIntervalSince1970 * 1000)
                 checksLock.lock()
-                if generation == checkGeneration { checks[name] = stored }
+                if started == session { checks[name] = stored }
                 checksLock.unlock()
             })
         }
+        return started
     }
 
     func openTun(_ options: (any ClashTunOptionsProtocol)?, ret0_: UnsafeMutablePointer<Int32>?) throws {
