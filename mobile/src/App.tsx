@@ -199,10 +199,11 @@ export function App() {
     }
   }, [])
 
-  // Plays the entrance of the list again. The rows stay mounted, as one can be collapsing or held.
+  // Plays the entrance of the list again, unless a row is held: it would vanish under the finger.
+  // The rows stay mounted, as one can be collapsing.
   useLayoutEffect(() => {
     const list = listRef.current
-    if (!imports || !list) return
+    if (!imports || !list || list.querySelector('.lifting')) return
     list.classList.remove('fresh')
     void list.offsetWidth
     list.classList.add('fresh')
