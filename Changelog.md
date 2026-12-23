@@ -25,3 +25,5 @@
 - Reorder nodes within a group by holding one and dragging it; the order is kept when a subscription updates.
 - Show when a held node can be dragged: it lifts as a card with a tap of haptic feedback, and ticks as it passes each place.
 - Fix a Hysteria2 connection that stopped carrying traffic when the network dropped large packets, and update the core to mihomo 1.19.35.
+- Fix 「扫描二维码」 staying on screen when the camera read a code while the photo picker was open.
+- Stop a subscription download that has not finished after 2 minutes, and explain failed downloads in Chinese.
