@@ -252,6 +252,13 @@ describe('share link import', () => {
     )
   })
 
+  it('keeps readable names that contain a bare percent sign', () => {
+    const names = parseShareLinks(
+      `${plain}#100% 节点 ${plain}#%E8%8A%82%E7%82%B9%20100%`,
+    ).nodes.map((node) => node.name)
+    expect(names).toEqual(['100% 节点', '节点 100%'])
+  })
+
   it('imports the other links of a paste when one is unsupported', () => {
     const { nodes, skipped } = parseShareLinks(
       `${plain}?type=kcp#KCP ${plain}#TCP`,

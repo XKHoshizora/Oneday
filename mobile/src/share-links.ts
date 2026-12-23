@@ -354,10 +354,13 @@ function parseQuery(raw: string): Record<string, string> {
   return result
 }
 
+// Run by run, so that a bare "%" or bytes in another encoding leave the rest readable.
 function decode(value: string): string {
-  try {
-    return decodeURIComponent(value)
-  } catch {
-    return value
-  }
+  return value.replace(/(?:%[\da-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
 }
