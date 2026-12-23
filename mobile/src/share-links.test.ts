@@ -196,6 +196,12 @@ describe('share link import', () => {
         },
       },
     ],
+    // Without a host the server expects the SNI, then the address; mihomo would make one up.
+    ['type=ws', { 'ws-opts': { headers: { Host: 'node.example.net' } } }],
+    [
+      'type=ws&security=tls&sni=a.test',
+      { 'ws-opts': { headers: { Host: 'a.test' } } },
+    ],
   ])('maps vless %s', (query, expected) => {
     expect(parseShareLinks(`${plain}?${query}`).nodes[0]).toMatchObject(
       expected,

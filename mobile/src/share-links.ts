@@ -132,7 +132,7 @@ function vless(link: string): ClashNode {
     const path = query.path || '/'
     node['ws-opts'] = {
       path,
-      ...(query.host ? { headers: { Host: query.host } } : {}),
+      headers: { Host: query.host || node.servername || url.hostname },
       ...(query.type === 'httpupgrade' ? httpUpgrade(path) : {}),
     }
   } else if (network === 'http') {
