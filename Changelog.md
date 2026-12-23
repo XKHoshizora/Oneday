@@ -51,3 +51,4 @@
 - Fix a held node blinking instead of lifting off the list.
 - Tell VoiceOver which node is selected and what each delete button deletes, and keep it inside an open sheet.
 - Fix router pages and local names such as `nas.lan` not opening while connected. Domains set to direct in 「分流」 now use your network's own DNS, so a home server under your own domain opens too.
+- Add 「断线保护」 to the 「分流」 page: after the VPN drops by accident it reconnects by itself, and sites wait meanwhile instead of bypassing the node, for up to 30 seconds with 「自动」 or until it is back with 「严格」. It is off by default.

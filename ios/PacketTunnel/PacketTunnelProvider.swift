@@ -29,61 +29,54 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     // and the page tells from the session that they are gone.
     private var checks: [String: [String: Any]] = [:]
     private var session: String?
+    private let networkReady = DispatchSemaphore(value: 0)
+    private var prepared = false
+    // Counts the cores started here; guarded by pathLock. A core or bridge that was replaced can still report a failure.
+    private var generation = 0
+    private let onDemand = OnDemand()
+    private var mode = ProtectionMode.off
+    // Once true, losing the core no longer takes the tunnel down: that would send the traffic around it.
+    private var isProtected = false
+    private var outage: Outage?
+    // The last one, until the core has run stably. A core that starts and fails again at once is still the same outage.
+    private var previous: Outage?
+    private var retry: DispatchWorkItem?
+    private var limit: DispatchWorkItem?
+    private var settling: DispatchWorkItem?
+    // What iOS refused to apply, until it is tried again.
+    private var unsettled: Bool?
+    private var hasRoutes = false
+    private var stable: DispatchWorkItem?
+    // What to answer once on-demand is switched off for the mode 关闭.
+    private var switchingOff: [(Bool) -> Void]?
+    // The VPN was turned off, but iOS keeps starting it.
+    private var retiring = false
+    private var ended = false
+    private var resolvers = ""
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        let automatic = options?["is-on-demand"] != nil
+        if automatic { onDemand.isUsed = true }
         coreQueue.async { [self] in
+            mode = Protection.mode
+            guard !automatic else {
+                if mode == .off || !Protection.armed { retire(completionHandler) } else { resume(completionHandler) }
+                return
+            }
+            Protection.disarm()
+            Protection.clearStarts()
             do {
-                let container = try OnedayStore.directory
-                guard let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
-                    throw OnedayError.message("Import a Clash subscription and select a node before connecting.")
-                }
-                for name in ["working", "temp"] {
-                    try FileManager.default.createDirectory(at: container.appendingPathComponent(name), withIntermediateDirectories: true)
-                }
-                let setup = ClashSetupOptions()
-                setup.basePath = container.path
-                setup.workingPath = container.appendingPathComponent("working").path
-                setup.tempPath = container.appendingPathComponent("temp").path
-                setup.runtimeProfile = "iosPacketTunnel"
-                setup.tunIPv6Mode = "enabled"
-                setup.ipQueryMode = "config"
-                setup.tunMTU = 1400
-                setup.logMaxLines = 100
-                setup.maxProcs = 2
-                setup.includeAllNetworks = false
-                // The core follows the DNS servers of each network by itself, but only if it is given some to start with.
-                let resolvers = ClashSystemResolverLines()
-                setup.systemDNSServerLines = resolvers.isEmpty ? "223.5.5.5" : resolvers
-                var error: NSError?
-                ClashSetup(setup, &error)
-                if let error { throw error }
-                let ready = DispatchSemaphore(value: 0)
-                monitor.updateHandler = { [weak self] snapshot in
-                    guard let self else { return }
-                    pathLock.lock()
-                    path = snapshot
-                    let target = listener
-                    if running, !snapshot.isReady {
-                        pathCheck?.cancel()
-                        pathCheck = nil
-                        checkedInterface = 0
-                    } else if running, snapshot.interfaceIndex != checkedInterface {
-                        checkedInterface = snapshot.interfaceIndex
-                        pathCheck?.cancel()
-                        let item = DispatchWorkItem { [weak self] in self?.enqueueCheck(nil) }
-                        pathCheck = item
-                        checkQueue.asyncAfter(deadline: .now() + 2, execute: item)
-                    }
-                    pathLock.unlock()
-                    if let target { notify(target, of: snapshot) }
-                    if snapshot.isReady { ready.signal() }
-                }
-                monitor.start(queue: pathQueue)
-                guard ready.wait(timeout: .now() + 10) == .success else { throw OnedayError.message("No physical network is available.") }
+                let data = try OnedayStore.read("runtime.yaml")
+                let yaml = try configuration(in: data)
+                try prepare(resolvers: ClashSystemResolverLines())
+                watchNetwork()
+                guard networkReady.wait(timeout: .now() + 10) == .success else { throw OnedayError.message("No physical network is available.") }
                 try startCore(yaml)
-                configuration = SHA256.hash(data: data)
+                configuration = data.map { SHA256.hash(data: $0) }
                 OnedayStore.writeError(nil)
                 completionHandler(nil)
+                mode = Protection.mode
+                protect()
             } catch {
                 OnedayStore.writeError(error)
                 cleanup()
@@ -93,12 +86,375 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        coreQueue.async { [self] in cleanup(); completionHandler() }
+        let done = DispatchGroup()
+        // The same reason for the app, Settings and Control Center. Not behind coreQueue, which can be busy for longer than iOS waits.
+        if reason == .userInitiated {
+            Protection.disarm()
+            if Protection.mode != .off || onDemand.isUsed {
+                done.enter()
+                onDemand.disarm(stopping: true) { _ in done.leave() }
+            }
+        }
+        // Only an extension that ends without being asked to has crashed.
+        Protection.clearStarts()
+        done.enter()
+        coreQueue.async { [self] in
+            ended = true
+            // Again, as a start that was just finishing may have armed it meanwhile.
+            if reason == .userInitiated { Protection.disarm() }
+            cleanup()
+            done.leave()
+        }
+        done.notify(queue: coreQueue) { Notice.clear(); completionHandler() }
+    }
+
+    private func configuration(in data: Data?) throws -> String {
+        guard let data, let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
+            throw OnedayError.message("Import a Clash subscription and select a node before connecting.")
+        }
+        return yaml
+    }
+
+    /// Between a restart of the phone and its first unlock.
+    private func isLocked(_ file: Result<Data?, Error>) -> Bool {
+        guard case .failure(let error) = file else { return false }
+        return (error as? CocoaError)?.code == .fileReadNoPermission
+    }
+
+    /// `resolvers` are read by the caller, because once the tunnel has settings they are its own.
+    private func prepare(resolvers: String) throws {
+        guard !prepared else { return }
+        let container = try OnedayStore.directory
+        for name in ["working", "temp"] {
+            try FileManager.default.createDirectory(at: container.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let setup = ClashSetupOptions()
+        setup.basePath = container.path
+        setup.workingPath = container.appendingPathComponent("working").path
+        setup.tempPath = container.appendingPathComponent("temp").path
+        setup.runtimeProfile = "iosPacketTunnel"
+        setup.tunIPv6Mode = "enabled"
+        setup.ipQueryMode = "config"
+        setup.tunMTU = 1400
+        setup.logMaxLines = 100
+        setup.maxProcs = 2
+        setup.includeAllNetworks = false
+        // The core follows the DNS servers of each network by itself, but only if it is given some to start with.
+        setup.systemDNSServerLines = resolvers.isEmpty ? "223.5.5.5" : resolvers
+        var error: NSError?
+        ClashSetup(setup, &error)
+        if let error { throw error }
+        prepared = true
+    }
+
+    private func watchNetwork() {
+        monitor.updateHandler = { [weak self] snapshot in
+            guard let self else { return }
+            pathLock.lock()
+            path = snapshot
+            let target = listener
+            if running, !snapshot.isReady {
+                pathCheck?.cancel()
+                pathCheck = nil
+                checkedInterface = 0
+            } else if running, snapshot.interfaceIndex != checkedInterface {
+                checkedInterface = snapshot.interfaceIndex
+                pathCheck?.cancel()
+                let item = DispatchWorkItem { [weak self] in self?.enqueueCheck(nil) }
+                pathCheck = item
+                checkQueue.asyncAfter(deadline: .now() + 2, execute: item)
+            }
+            pathLock.unlock()
+            if let target { notify(target, of: snapshot) }
+            if snapshot.isReady { networkReady.signal() }
+            coreQueue.async { [weak self] in self?.networkChanged(to: snapshot.isReady ? snapshot.interfaceIndex : 0) }
+        }
+        monitor.start(queue: pathQueue)
+    }
+
+    // MARK: Protection
+
+    /// From now on iOS restarts the tunnel when it is lost. Only after a start the user asked for has worked, so that
+    /// a node that never did cannot keep the phone offline.
+    private func protect() {
+        guard mode != .off, !isProtected else { return }
+        isProtected = true
+        func give(up error: Error) {
+            isProtected = false
+            Protection.disarm()
+            let error = OnedayError.message("断线保护没有生效：\(error.localizedDescription)")
+            OnedayStore.writeError(error)
+            if outage != nil { finish(error) }
+        }
+        do { try Protection.arm() } catch { return give(up: error) }
+        onDemand.arm { [self] saved in
+            coreQueue.async { [self] in
+                if !ended, !saved { give(up: OnedayError.message("系统没有保存设置。")) }
+            }
+        }
+    }
+
+    private func finish(_ error: Error? = nil) {
+        ended = true
+        cleanup()
+        Notice.clear()
+        cancelTunnelWithError(error)
+    }
+
+    /// iOS starts the tunnel again although it was turned off, because on-demand is still on.
+    private func retire(_ completionHandler: @escaping (Error?) -> Void) {
+        Protection.disarm()
+        onDemand.disarm { [self] saved in
+            coreQueue.async { [self] in
+                // A refused start would be repeated at once while on-demand stays on, so this one succeeds and carries nothing.
+                guard !saved else { return completionHandler(OnedayError.message("VPN 已断开。")) }
+                try? apply(openSettings())
+                retiring = true
+                completionHandler(nil)
+                retireLater()
+            }
+        }
+    }
+
+    private func retireLater() {
+        coreQueue.asyncAfter(deadline: .now() + 10) { [self] in
+            guard !ended else { return }
+            onDemand.disarm { [self] saved in
+                coreQueue.async { [self] in
+                    guard !ended else { return }
+                    if saved { finish() } else { retireLater() }
+                }
+            }
+        }
+    }
+
+    /// iOS brings back a tunnel that was running. It would repeat a start that fails several times a second, and let the
+    /// traffic go around the tunnel in between, so this start always succeeds and the tunnel comes before the core.
+    private func resume(_ completionHandler: @escaping (Error?) -> Void) {
+        isProtected = true
+        resolvers = ClashSystemResolverLines()
+        let file = Result { try OnedayStore.read("runtime.yaml") }
+        let locked = isLocked(file)
+        let (wait, told) = locked ? (0, nil) : Protection.recordStart()
+        var current = Outage(afterCrashes: wait > 0)
+        if wait > 0 { current.reason = "VPN 反复意外退出。" }
+        current.locked = locked
+        current.expired = wait > 0 && mode == .auto
+        current.announced = told.flatMap(Notice.init)
+        try? apply(letsTrafficOut(current) ? openSettings() : closedSettings())
+        completionHandler(nil)
+        outage = current
+        watchNetwork()
+        settle()
+        if wait > 0 {
+            outage?.tried = (try? file.get()).map { SHA256.hash(data: $0) }
+            schedule(after: wait)
+        } else {
+            recover()
+        }
+        countTowardsLimit()
+    }
+
+    /// The tunnel lost its core, or cannot use it any more.
+    private func lose(_ error: Error) {
+        guard !ended else { return }
+        guard isProtected else {
+            OnedayStore.writeError(error)
+            cancelTunnelWithError(error)
+            return
+        }
+        stable?.cancel()
+        stable = nil
+        stopCore()
+        var current = previous ?? Outage()
+        previous = nil
+        current.reason = error.localizedDescription
+        current.interface = interface
+        current.tried = configuration
+        schedule(after: current.nextDelay())
+        outage = current
+        settle()
+        countTowardsLimit()
+    }
+
+    private func recover() {
+        // While the mode is changing to off, only the outcome of that decides.
+        guard !ended, mode != .off, outage != nil else { return }
+        let file = Result { try OnedayStore.read("runtime.yaml") }
+        // Read after the file, as the app withdraws it before writing nodes that have never connected.
+        guard Protection.armed else {
+            onDemand.disarm { [self] _ in coreQueue.async { [self] in if !ended { finish() } } }
+            return
+        }
+        retry?.cancel()
+        if outage?.locked == true, !isLocked(file) {
+            outage?.locked = false
+            countTowardsLimit()
+        }
+        settle()
+        do {
+            let data = try file.get()
+            outage?.tried = data.map { SHA256.hash(data: $0) }
+            let yaml = try configuration(in: data)
+            try prepare(resolvers: resolvers)
+            outage?.interface = interface
+            guard interface != 0 else { throw OnedayError.message("手机没有可用的网络。") }
+            try startCore(yaml)
+            configuration = outage?.tried
+        } catch {
+            stopCore()
+            outage?.reason = error.localizedDescription
+            // The core may have asked for its routes before it failed.
+            settle()
+            if let delay = outage?.nextDelay() { schedule(after: delay) }
+            return
+        }
+        _ = outage?.count(online: false)
+        previous = outage
+        outage = nil
+        reasserting = false
+        limit?.cancel()
+        settling?.cancel()
+        unsettled = nil
+        watch()
+    }
+
+    private func schedule(after delay: TimeInterval) {
+        retry?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.recover() }
+        retry = item
+        coreQueue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    /// Runs with every change of the network, as only time with one counts.
+    private func countTowardsLimit() {
+        limit?.cancel()
+        guard let left = outage?.count(online: interface != 0) else { return }
+        let item = DispatchWorkItem { [weak self] in
+            self?.outage?.expired = true
+            self?.settle()
+        }
+        limit = item
+        coreQueue.asyncAfter(deadline: .now() + left, execute: item)
+    }
+
+    private func letsTrafficOut(_ outage: Outage) -> Bool { outage.locked || mode == .auto && outage.expired }
+
+    /// Gives the tunnel the routes that the outage calls for. The only place that decides it, and that tells the user.
+    private func settle() {
+        guard !ended, switchingOff == nil, let outage else { return }
+        let open = letsTrafficOut(outage)
+        if unsettled != open {
+            settling?.cancel()
+            unsettled = nil
+            // While on-demand is on, iOS holds all traffic for a tunnel that is reasserting, whatever its routes are.
+            if !open, !reasserting { reasserting = true }
+            do { try apply(open ? openSettings() : closedSettings()) } catch {
+                self.outage?.reason = error.localizedDescription
+                unsettled = open
+                let item = DispatchWorkItem { [weak self] in
+                    self?.unsettled = nil
+                    self?.settle()
+                }
+                settling = item
+                coreQueue.asyncAfter(deadline: .now() + 2, execute: item)
+            }
+            if open, reasserting { reasserting = false }
+            self.outage?.open = open && !hasRoutes
+        }
+        if outage.expired, interface != 0 { announce(self.outage?.open == true ? .released : .held) }
+    }
+
+    private func announce(_ notice: Notice) {
+        guard let outage, outage.announced != notice else { return }
+        self.outage?.announced = notice
+        if outage.afterCrashes { Protection.recordTold(notice.rawValue) }
+        notice.post()
+    }
+
+    private func networkChanged(to interface: UInt32) {
+        guard !ended, outage != nil else { return }
+        countTowardsLimit()
+        settle()
+        if interface == 0 { outage?.interface = 0 }
+        if let outage, !outage.afterCrashes, interface != 0, interface != outage.interface { recover() }
+    }
+
+    /// The app saved another mode, or came to the front.
+    private func followMode(_ completionHandler: ((Data?) -> Void)?) {
+        func reply(_ ok: Bool) { completionHandler?(try? JSONSerialization.data(withJSONObject: ["ok": ok])) }
+        guard switchingOff == nil else { switchingOff?.append(reply); return }
+        let previous = mode
+        mode = Protection.mode
+        guard mode == .off else {
+            settle()
+            recover()
+            reply(true)
+            if service != nil { protect() }
+            return
+        }
+        guard previous != .off else { return reply(true) }
+        switchingOff = [reply]
+        onDemand.disarm { [self] saved in
+            coreQueue.async { [self] in
+                switchingOff?.forEach { $0(saved) }
+                switchingOff = nil
+                guard !ended else { return }
+                if saved {
+                    isProtected = false
+                    Protection.disarm()
+                    if outage != nil || retiring { return finish() }
+                    self.previous = nil
+                } else {
+                    mode = previous
+                    settle()
+                    if outage != nil { schedule(after: 2) }
+                }
+                // Another one may have been chosen meanwhile.
+                if saved, Protection.mode != mode { followMode(nil) }
+            }
+        }
+    }
+
+    /// After iOS brought the tunnel back: forgets earlier crashes once it runs stably, and reports a node that does not answer.
+    private func watch() {
+        stable?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            Protection.clearStarts()
+            Notice.clearOutage()
+            self?.previous = nil
+            self?.stable = nil
+        }
+        stable = item
+        coreQueue.asyncAfter(deadline: .now() + 60, execute: item)
+        checksLock.lock(); let started = session; checksLock.unlock()
+        guard let started else { return }
+        checkNode(of: started, failures: 0, attempts: 5)
+    }
+
+    private func checkNode(of started: String, failures: Int, attempts: Int) {
+        guard attempts > 0 else { return }
+        checkQueue.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, isCurrent(started), Protection.mode != .off, let selected = NodeProbe.selectedNode() else { return }
+            checksLock.lock(); let result = checks[selected]; checksLock.unlock()
+            if result?["delay"] != nil { return }
+            guard result?["failure"] != nil, interface != 0 else { return checkNode(of: started, failures: failures, attempts: attempts - 1) }
+            // One failure can be a network that is still coming up.
+            if failures > 0 { return Notice.deadNode.post() }
+            enqueueCheck(nil)
+            checkNode(of: started, failures: 1, attempts: attempts - 1)
+        }
+    }
+
+    private var interface: UInt32 {
+        pathLock.lock(); defer { pathLock.unlock() }
+        return path?.isReady == true ? path?.interfaceIndex ?? 0 : 0
     }
 
     // The app polls for the live speed readout, and asks for a reload after rewriting runtime.yaml.
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         coreQueue.async { [self] in
+            if messageData == Data("protection".utf8) { return followMode(completionHandler) }
             guard messageData == Data("reload".utf8) else {
                 if let names = testNames(in: messageData) {
                     var reply: [String: Any] = ["ok": true]
@@ -106,7 +462,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
                     completionHandler?(try? JSONSerialization.data(withJSONObject: reply))
                     return
                 }
+                // Chosen while the tunnel was starting, or without an answer in time.
+                if Protection.mode != mode { followMode(nil) }
                 follow()
+                if retiring {
+                    completionHandler?(try? JSONSerialization.data(withJSONObject: ["outage": ["open": true, "ending": true, "reason": "", "seconds": 0] as [String: Any]]))
+                    return
+                }
+                if let outage {
+                    let status: [String: Any] = ["open": outage.open, "reason": outage.reason, "seconds": outage.seconds]
+                    completionHandler?(try? JSONSerialization.data(withJSONObject: ["outage": status]))
+                    return
+                }
                 guard service != nil else { completionHandler?(nil); return }
                 var reply = (try? JSONSerialization.jsonObject(with: Data(ClashTrafficJSON().utf8))) as? [String: Any] ?? [:]
                 checksLock.lock(); reply["checks"] = checks; reply["session"] = session; checksLock.unlock()
@@ -126,21 +493,31 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
 
     /// The app shows the stored error. Without a core the tunnel must not go on looking connected.
     private func report(_ error: Error) {
-        OnedayStore.writeError(error)
-        if service == nil { cancelTunnelWithError(error) }
+        if service == nil { lose(error) } else { OnedayStore.writeError(error) }
     }
 
     /// The core runs what runtime.yaml says, also when no request to reload came through: the app can end before it asks, or
     /// change the file while the tunnel starts.
     private func follow() {
-        guard service != nil, let data = try? OnedayStore.read("runtime.yaml") else { return }
+        guard service != nil || outage != nil, let data = try? OnedayStore.read("runtime.yaml") else { return }
         let saved = SHA256.hash(data: data)
+        if let outage {
+            if !outage.locked, saved != outage.tried, interface != 0 { recover() }
+            return
+        }
         guard saved != configuration, saved != refused else { return }
         do { try reload() } catch { report(error) }
     }
 
     /// Brings the core to the configuration in runtime.yaml.
     private func reload() throws {
+        if outage != nil {
+            // Without a network nothing can be tried, and the core takes the new configuration when it comes back.
+            guard interface != 0 else { return }
+            recover()
+            if let outage { throw OnedayError.message(outage.reason) }
+            return
+        }
         guard let service, let data = try OnedayStore.read("runtime.yaml"), let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
             throw OnedayError.message("VPN 未在运行。")
         }
@@ -158,9 +535,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             // Mostly memory: the core builds the new configuration beside the running one and refuses without room for both.
             // Replacing the core needs room for one. The tunnel keeps its routes, so traffic waits instead of going around it.
             reasserting = true
-            defer { reasserting = false }
             stopCore()
-            do { try startCore(yaml) } catch { cleanup(); throw error }
+            configuration = requested
+            do { try startCore(yaml) } catch {
+                if isProtected { stopCore() } else { cleanup(); reasserting = false }
+                throw error
+            }
+            reasserting = false
+            if stable != nil { watch() }
         }
         configuration = requested
     }
@@ -170,6 +552,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         guard let core = ClashNewService(self, &error) else { throw (error as Error?) ?? OnedayError.message("The VPN core could not be created.") }
         if let error { throw error }
         service = core
+        pathLock.lock(); generation += 1; pathLock.unlock()
         try core.start(yaml)
         pathLock.lock(); running = true; checkedInterface = path?.interfaceIndex ?? 0; pathLock.unlock()
         checksLock.lock(); session = UUID().uuidString; checksLock.unlock()
@@ -186,6 +569,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
     }
 
     private func cleanup() {
+        retry?.cancel()
+        limit?.cancel()
+        settling?.cancel()
+        stable?.cancel()
+        outage = nil
         stopCore()
         monitor.cancel()
         appliedSettings = nil
@@ -267,22 +655,68 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
             v6.excludedRoutes = ipv6Routes(options.getInet6RouteExcludeAddress())
             settings.ipv6Settings = v6
         }
-        // A core that replaces another asks for the same settings, and applying them again could drop the routes for a moment.
-        let archived = try NSKeyedArchiver.archivedData(withRootObject: settings, requiringSecureCoding: true)
-        if archived != appliedSettings {
-            let applied = DispatchSemaphore(value: 0)
-            var settingsError: Error?
-            setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
-            guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
-            if let settingsError { throw settingsError }
-            appliedSettings = archived
-        }
+        try apply(settings)
+        pathLock.lock(); let current = generation; pathLock.unlock()
         let bridge = PacketFlowBridge(packetFlow: packetReads, maxPendingPackets: 256, maxPendingBytes: 1024 * 1024) { [weak self] error in
-            OnedayStore.writeError(error)
-            self?.cancelTunnelWithError(error)
+            self?.fail(error, generation: current)
         }
         ret0_.pointee = try bridge.start()
         self.bridge = bridge
+    }
+
+    // A core that replaces another asks for the same settings, and applying them again could drop the routes for a moment.
+    private func apply(_ settings: NEPacketTunnelNetworkSettings) throws {
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: settings, requiringSecureCoding: true)
+        guard archived != appliedSettings else { return }
+        appliedSettings = nil
+        let applied = DispatchSemaphore(value: 0)
+        var settingsError: Error?
+        setTunnelNetworkSettings(settings) { error in settingsError = error; applied.signal() }
+        guard applied.wait(timeout: .now() + 20) == .success else { throw OnedayError.message("Timed out while configuring the system VPN.") }
+        if let settingsError { throw settingsError }
+        appliedSettings = archived
+        hasRoutes = settings.ipv4Settings?.includedRoutes?.isEmpty == false
+    }
+
+    /// Takes all traffic, as the core will ask for it.
+    private func closedSettings() -> NEPacketTunnelNetworkSettings {
+        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        settings.mtu = 1400
+        let dns = NEDNSSettings(servers: ["198.18.0.2"])
+        dns.matchDomains = [""]
+        dns.matchDomainsNoSearch = true
+        settings.dnsSettings = dns
+        let v4 = NEIPv4Settings(addresses: ["198.18.0.1"], subnetMasks: ["255.255.255.252"])
+        v4.includedRoutes = [.default()]
+        v4.excludedRoutes = []
+        settings.ipv4Settings = v4
+        let v6 = NEIPv6Settings(addresses: ["fdfe:dcba:9876::1"], networkPrefixLengths: [126])
+        v6.includedRoutes = [.default()]
+        v6.excludedRoutes = []
+        settings.ipv6Settings = v6
+        return settings
+    }
+
+    /// Keeps the tunnel up without taking any traffic or DNS.
+    private func openSettings() -> NEPacketTunnelNetworkSettings {
+        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        let v4 = NEIPv4Settings(addresses: ["198.18.0.1"], subnetMasks: ["255.255.255.252"])
+        v4.includedRoutes = []
+        settings.ipv4Settings = v4
+        return settings
+    }
+
+    /// Called from the core's and the bridge's own threads.
+    private func fail(_ error: Error, generation failed: Int) {
+        guard Protection.mode != .off else {
+            OnedayStore.writeError(error)
+            cancelTunnelWithError(error)
+            return
+        }
+        coreQueue.async { [self] in
+            pathLock.lock(); let current = generation; pathLock.unlock()
+            if failed == current, service != nil { lose(error) }
+        }
     }
 
     private func ipv4Routes(_ iterator: (any ClashRoutePrefixIteratorProtocol)?) -> [NEIPv4Route] {
@@ -330,9 +764,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, ClashPlatformInterface
         try PhysicalEgressBinding.apply(.decision(interfaceIndex: index), to: fd)
     }
     func tunFailed(_ reason: String?) {
-        let error = OnedayError.message(reason ?? "The VPN interface stopped working.")
-        OnedayStore.writeError(error)
-        cancelTunnelWithError(error)
+        pathLock.lock(); let current = generation; pathLock.unlock()
+        fail(OnedayError.message(reason ?? "The VPN interface stopped working."), generation: current)
     }
     func writeLog(_ message: String?) {}
 }

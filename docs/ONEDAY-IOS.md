@@ -72,6 +72,16 @@ The script fetches the latest upstream commits (or `DOMAIN_COMMIT` and `IP_COMMI
 
 Automatic classification can be wrong in both directions; an exception corrects a single domain or range.
 
+## Drop protection
+
+「断线保护」 at the top of the 「分流」 page has three modes, stored in `protection-mode.txt`: `off` (default), `auto` and `strict`.
+
+- **On-demand.** iOS restarts a tunnel by itself while the VPN configuration has on-demand enabled. The extension switches it on after a start by the user has brought the core up, and off when the user disconnects, before the stop completes. Disconnecting in the app, in Settings or in Control Center therefore has the same effect. The app only switches it off, in `connect()`. While a tunnel is to be brought back, `protection-armed` exists. Without it, an automatic start, which iOS marks with `is-on-demand`, lets traffic go direct and only tries to switch on-demand off again.
+- **Outage.** Once protected, losing the core keeps the tunnel and its routes, so traffic waits, and the core is tried again after 2, 5, 15, 30 and 60 seconds, when the network changes, when the configuration changes, and when the app opens. A core that fails again within a minute continues the same outage. An automatic start sets up the tunnel before the core and does not report a failure of either, since iOS repeats a refused start several times a second with traffic going direct in between.
+- **Limit.** After 30 seconds with a network, `auto` lets traffic go direct while the retries continue: it replaces the routes with none and clears `reasserting`, because with on-demand enabled iOS otherwise holds all traffic for the reconnecting tunnel. iOS shows the VPN as connected meanwhile. `strict` keeps the routes. Either posts a notification if the user allowed it. New routes that iOS refuses are tried again every 2 seconds, whatever the core does.
+- **Repeated crashes.** The third automatic start within two minutes does not load the core for a minute, and later ones for five, until a core has run for a minute.
+- **Not covered.** Traffic goes direct for a few seconds while iOS updates the app, and after a restart until the first unlock, when `runtime.yaml` cannot be read yet.
+
 ## Validation
 
 `pnpm --dir mobile test` checks that REALITY and Hysteria2 parameters survive YAML and link import and runtime generation, that YAML alias graphs are bounded, and that single-source profiles migrate into node groups. It also checks rejection of invalid containers and selections, the routing rule order and exception priority, domain and IPv4/IPv6 validation, saved exceptions, the defaults for profiles saved before routing, and the fallback when the China lists are unavailable.

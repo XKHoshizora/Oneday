@@ -3,7 +3,7 @@
 **Applies to:** the Oneday app for iPhone and iPad and its VPN extension,
 including TestFlight builds, built from <https://github.com/XKHoshizora/Oneday>.
 
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-23
 
 Oneday is a free, open-source proxy client. It runs the
 [mihomo](https://github.com/MetaCubeX/mihomo) proxy core inside an iOS VPN
@@ -47,6 +47,11 @@ these files to it:
 These four files are protected by iOS data protection until the device is first
 unlocked after a restart, and are excluded from iCloud and computer backups.
 
+For 「断线保护」 it also keeps the mode you chose, whether the VPN should be brought
+back, and the times iOS recently restarted it. These three small files
+can be read before the first unlock, because iOS may start the VPN by then. They
+name no node, server or site, and are excluded from backups too.
+
 The core keeps its own files in the same container: a cache that records the
 name of the selected node, state files it keeps between runs, a log of its
 startup steps (times and memory use, not
@@ -61,6 +66,10 @@ animation has played.
 
 iOS keeps a VPN entry for Oneday in Settings. It contains no node details.
 
+If you allow notifications, Oneday shows one when the VPN could not be restored.
+It is created on your device. No push service is involved, and it names no node
+or site.
+
 Oneday keeps **no traffic or connection log**. The core holds its last 100 log
 lines in memory only. The VPN extension does not save them, and the app never
 reads them.
@@ -73,6 +82,13 @@ you connect. Deleting the app deletes everything above.
 ## 4. Network connections
 
 ### 4.1 VPN traffic
+
+If the VPN drops by accident, 「断线保护」 decides whether your traffic waits for it
+or leaves your device directly; it is off unless you turn it on. Even 「严格」 cannot
+hold everything back. Traffic can leave directly while iOS updates the app, after
+a restart until the device is first unlocked, and in the seconds iOS needs to
+restart the VPN after it was ended. Some traffic never enters a VPN on iOS, such
+as parts of the system's own.
 
 While the VPN is on, the extension passes your device's traffic to the mihomo
 core. Traffic to local networks, to destinations on the bundled China lists,

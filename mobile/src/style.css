@@ -448,6 +448,9 @@ h1 > span {
 .dot.on {
   background: var(--success);
 }
+.dot.waiting {
+  background: var(--sun);
+}
 .status-text {
   animation: lift 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -887,6 +890,16 @@ footer strong {
   white-space: nowrap;
   border: 0;
 }
+.protection {
+  margin-top: 26px;
+  padding: 8px 20px 16px;
+}
+.protection .muted {
+  margin-top: 10px;
+}
+.protection p {
+  margin: 0;
+}
 .rules-intro {
   margin: 26px 2px 18px;
   font-size: 13px;
@@ -1171,4 +1184,10 @@ footer strong {
 }
 .check .text-button {
   margin-top: 6px;
+}
+.check .disconnect {
+  min-height: 44px;
+  margin-top: 0;
+  padding: 0 16px;
+  font-size: 13px;
 }

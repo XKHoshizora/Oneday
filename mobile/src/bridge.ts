@@ -1,3 +1,5 @@
+import type { Mode } from './outage'
+
 export type AppState = {
   status: string
   tunnelAvailable?: boolean
@@ -7,6 +9,8 @@ export type AppState = {
   routing?: unknown
   // Version of the China lists installed for the tunnel; absent when none are usable.
   routingData?: string
+  // What happens when the tunnel drops by accident.
+  protection?: Mode
   // Why the tunnel last failed; it stays until clearError or the next connection.
   lastError?: string
 }
